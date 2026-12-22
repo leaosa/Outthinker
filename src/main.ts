@@ -19,7 +19,7 @@ import { download, getPreview, videoAbout, videoInfo } from "./preview";
 import { GRIDS, setting, settings, type Grid } from "./settings";
 import { Sketch } from "./sketch";
 import { Store } from "./store";
-import { categories, isOwnName, isVague, suggest } from "./suggest";
+import { categories, isOwnName, learnFooters, suggest } from "./suggest";
 import { tidy } from "./tidy";
 import { setupTitlebar } from "./titlebar";
 import { createNote, itemById, type Point, type Tool, type Ui } from "./ui";
@@ -158,12 +158,13 @@ const late = new Map<string, string | undefined>();
 /** Grupos criados desde que a pessoa pediu para organizar. Quando os títulos chegam, eles são refeitos. */
 let organizing: Set<string> | null = null;
 const untitled = (o: Item) => (o.type === "video" || (o.type === "page" && settings.previews)) && !o.title;
-const lacksAbout = (o: Item) => settings.previews && isVague(o) && !readOnce.has(keyOf(o));
+const lacksAbout = (o: Item) => settings.previews && o.type === "video" && o.about === undefined && !readOnce.has(keyOf(o));
 /** Ainda dá para saber mais deste item pela internet? */
 const unknown = (o: Item) => inApp && navigator.onLine && (untitled(o) || lacksAbout(o)) && asked.get(keyOf(o)) !== false;
 
 /** Põe cada item no grupo que combina e cria as categorias que faltam. Devolve quantas criou. */
 function sortInto(d: Doc, fresh: Item[]): number {
+  learnFooters(d.items);
   const left: Item[] = [], blank: Item[] = [];
   for (const o of fresh) {
     if (untitled(o) && unknown(o)) { blank.push(o); continue; }
@@ -253,20 +254,20 @@ const keyOf = (o: Item) => (o.type === "video" ? o.yt : o.type === "page" ? o.ur
 
 function want(item: Item, fresh = false) {
   const key = keyOf(item);
-  if (!key || !inApp || (!fresh && (asked.has(key) || !(untitled(item) || (late.has(item.id) && lacksAbout(item)))))) return;
+  if (!key || !inApp || (!fresh && (asked.has(key) || !(untitled(item) || lacksAbout(item))))) return;
   asked.set(key, true);
-  const from = store.id, deep = settings.previews && late.has(item.id);
+  const from = store.id;
   queue.push(async () => {
     if (from !== store.id) return;
     let fields: Partial<Item> | null = null;
     if (item.type === "video") {
       const info = item.title && !fresh ? { title: item.title, channel: item.channel } : await videoInfo(item.yt);
-      // A descrição é uma página inteira: só vale a pena quando o título não basta para escolher a categoria.
-      if (info) fields = info;
-      if (info && (deep || fresh) && isVague({ ...item, ...info, about: undefined })) {
-        fields = { ...info, ...(await videoAbout(item.yt)) };
+      if (info && (fresh || lacksAbout(item))) {
         readOnce.add(key);
-      }
+        // O título aparece logo; a descrição, que é uma página inteira, vem em seguida.
+        if (!item.title && from === store.id) { store.live((d) => d.items.forEach((o) => { if (keyOf(o) === key) Object.assign(o, info); })); resized = true; refresh(); }
+        fields = { ...info, ...(await videoAbout(item.yt)) };
+      } else fields = info;
     } else {
       const p = await getPreview(key);
       if (p) {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { emptyDoc, newNote, newPage, newVideo } from "../src/model";
 import { readFileSync } from "node:fs";
 import { read } from "../src/meaning";
-import { categories, isVague, near, suggest, tokens, topicOf } from "../src/suggest";
+import { categories, learnFooters, near, suggest, tokens, topicOf } from "../src/suggest";
 
 const file = readFileSync("public/sentidos.bin");
 read(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer);
@@ -46,9 +46,24 @@ describe("assunto", () => {
   });
   it("a descrição decide quando o título não diz nada", () => {
     const v = newVideo("aaaaaaaaaaa", { title: "Episódio 12" });
-    expect([topicOf(v), isVague(v)]).toEqual([null, true]);
+    expect(topicOf(v)).toBeNull();
     v.about = "Receita de massa fresca com molho de tomate";
-    expect([topicOf(v), isVague(v)]).toEqual(["Receitas", false]);
+    expect(topicOf(v)).toBe("Receitas");
+  });
+  it("lê a descrição até o fim, sem os créditos do canal", () => {
+    const v = newVideo("aaaaaaaaaaa", { title: "Episódio 12", about: `${"Oi, tudo bem?\n".repeat(200)}Música: Rock Piano Jazz\nMeu curso de guitarra: https://exemplo.com\n12:30 Pintando o céu com aquarela` });
+    expect(topicOf(v)).toBe("Arte");
+  });
+  it("a frase que se repete em vários vídeos é rodapé, não assunto", () => {
+    const videos = ["a", "b"].map((c) => newVideo(c.repeat(11), { title: `Episódio ${c}`, about: "Conheça nossa loja de violões e pianos." }));
+    expect(topicOf(videos[0])).toBe("Música");
+    learnFooters(videos);
+    expect(topicOf(videos[0])).toBeNull();
+    learnFooters([]);
+  });
+  it("uma descrição enorme de outro assunto não derruba um título claro", () => {
+    const v = newVideo("aaaaaaaaaaa", { title: "Watercolor painting tutorial", about: "travel hotel airport beach mountain camping hiking backpack passport island ".repeat(20) });
+    expect(topicOf(v)).toBe("Arte");
   });
 });
 

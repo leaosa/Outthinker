@@ -12,7 +12,7 @@ pub fn from_base64(data: &str) -> Result<Vec<u8>, String> {
     STANDARD.decode(data).map_err(|e| e.to_string())
 }
 
-const MAX_HTML: usize = 1024 * 1024; // 1 MB: as tags de prévia ficam no começo da página
+const MAX_HTML: usize = 3 * 1024 * 1024; // a descrição de um vídeo pode vir depois do primeiro 1 MB da página
 const MAX_IMAGE: usize = 25 * 1024 * 1024; // GIFs são grandes
 
 /// Só http(s) e nunca endereços da rede local.

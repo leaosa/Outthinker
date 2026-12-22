@@ -71,11 +71,32 @@ export function suggest(doc: Doc, item: Item, members = byGroup(doc)): Group | n
 
 const findTopics = topicFinder((text) => wordsIn(text).map((word) => ({ word, stem: stem(word) })));
 const cache = new WeakMap<Item, { key: string; topics: ReturnType<typeof findTopics> }>();
+/** O máximo que uma descrição soma: longa como for, ela completa o título, não passa por cima dele. */
+const ABOUT = 9;
+/** Frases que falam do canal, e não do vídeo: links, redes sociais, patrocínio, pedidos de like, equipamento e créditos. */
+const OFF = new RegExp([
+  "https?:|www\\.|@|instagram|tiktok|patreon|apoia\\.?se|cupom|patroc|sponsor|affiliate|afiliad|copyright|direitos autorais",
+  "\\b(?:inscrev\\w*|inscrit\\w*|subscri\\w*|likes?|curt(?:a|ir) o|compartilh\\w*|share|coment[ae]\\w*|comments?|membros?|members?|siga|follow|sininho|notifica\\w*|newsletter)\\b",
+  "\\b(?:canal|channel|v[ií]deos? novos?|new videos?|(?:thanks|thank you) for watching|obrigad[oa] por assistir|(?:v[ií]deo|video) de hoje|espero que)\\b",
+  "^\\W*(?:m[uú]sicas?|music|trilhas?|soundtrack|songs?|c[aâ]mera|lente|lens|gear|equipamentos?|equipment|edi[cç][aã]o|edited|editor|contato|contact|business)\\b[^:]{0,30}(?::| by | por )",
+].join("|"), "i");
+const sentences = (about: string) => about.split(/\n|(?<=[.!?])\s+/).map((l) => l.trim()).filter(Boolean);
+let repeated = new Set<string>(), learned = 0;
+/** A mesma frase em vários vídeos é o rodapé do canal: não diz nada sobre nenhum deles. */
+export function learnFooters(items: Item[]) {
+  const seen = new Set<string>(), again = new Set<string>();
+  for (const o of items) if (o.type === "video" && o.about) for (const l of new Set(sentences(o.about))) (seen.has(l) ? again : seen).add(l);
+  if (again.size === repeated.size && [...again].every((l) => repeated.has(l))) return;
+  repeated = again;
+  learned++;
+}
+export const gist = (about = "") => sentences(about).filter((l) => !repeated.has(l) && !OFF.test(l)).join("\n").replace(/\b\d{1,2}(?::\d{2}){1,2}\b/g, " ");
+
 /** Assuntos prováveis de um item. O título e o que a pessoa escreveu valem mais que o canal, e o canal mais que a descrição. */
 export function topicsOf(o: Item) {
-  const key = `${version}|${wordsOf(o)}|${o.type === "video" ? `${o.about ?? ""}|${o.genre ?? ""}` : ""}`, old = cache.get(o);
+  const key = `${version}|${learned}|${wordsOf(o)}|${o.type === "video" ? `${o.about ?? ""}|${o.genre ?? ""}` : ""}`, old = cache.get(o);
   if (old?.key === key) return old.topics;
-  const topics = o.type === "video" ? findTopics([{ text: `${o.title} ${o.why}`, weight: 3 }, { text: o.channel, weight: 2 }, { text: `${o.moments.map((m) => m.label).join(" ")} ${o.about ?? ""}`, weight: 1 }], "", o.genre)
+  const topics = o.type === "video" ? findTopics([{ text: `${o.title} ${o.why}`, weight: 3 }, { text: o.channel, weight: 2 }, { text: `${o.moments.map((m) => m.label).join("\n")}\n${gist(o.about)}`, weight: 1, limit: ABOUT }], "", o.genre)
     : o.type === "page" ? findTopics([{ text: `${o.title} ${o.why}`, weight: 3 }, { text: o.desc, weight: 1 }], hostOf(o.url))
     : findTopics([{ text: wordsOf(o), weight: 2 }]);
   cache.set(o, { key, topics });
@@ -89,8 +110,6 @@ export const topicOf = (o: Item): string | null => { const [a] = topicsOf(o); re
 const KINDS: Partial<Record<Item["type"], string>> = { video: "Outros vídeos", page: "Outras páginas", note: "Anotações", text: "Anotações", image: "Imagens" };
 /** Nome que o próprio app deu a um grupo. */
 export const isOwnName = (name: string) => Object.values(KINDS).includes(name) || TOPICS.some((t) => t.name === name);
-/** Vídeo de que só se sabe o título, e ele não basta para escolher o assunto. */
-export const isVague = (o: Item) => o.type === "video" && o.about === undefined && (topicsOf(o)[0]?.score ?? 0) < SURE;
 export const isKindGroup = (g: Pick<Group, "name">) => Object.values(KINDS).includes(g.name);
 
 export interface Category { name: string; items: Item[] }
@@ -125,7 +144,7 @@ export function categories(items: Item[], existing: string[] = []): Category[] {
   for (const o of [...left]) { const t = topicsOf(o).find((t) => open(t.name)); if (t) put(t.name, [o]); }
 
   // 2. Companhia. Uma palavra vale mais quanto menos cartões a usam.
-  const bag = new Map(all.map((o) => [o, new Set(tokens(`${wordsOf(o)} ${o.type === "video" ? o.about ?? "" : ""}`))]));
+  const bag = new Map(all.map((o) => [o, new Set(tokens(`${wordsOf(o)} ${o.type === "video" ? gist(o.about).slice(0, 400) : ""}`))]));
   const uses = new Map<string, number>();
   for (const words of bag.values()) for (const w of words) uses.set(w, (uses.get(w) ?? 0) + 1);
   const home = (o: Pin) => (o.type === "video" ? fold(o.channel) : o.type === "page" ? fold(o.site) : "");

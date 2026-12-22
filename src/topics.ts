@@ -115,7 +115,7 @@ export const TOPICS: Topic[] = [
 ];
 
 /** Pontos de cada parte de um cartão. */
-export interface Clue { text: string; weight: number }
+export interface Clue { text: string; weight: number; limit?: number }
 
 /** Ajustes medidos com listas de vídeos já separadas à mão. */
 export const TUNE = { near: 5, base: 0.38, rival: 0.8, scale: 8, common: 0.4 };
@@ -164,12 +164,15 @@ export function topicFinder(split: (text: string) => { word: string; stem: strin
     if (from !== version) refresh();
     const score = table.map((t) => (host && t.sites.some((s) => host === s || host.endsWith(`.${s}`)) ? 6 : 0) + (genre && t.genres.includes(genre) ? 3 : 0));
     const seen = new Set<string>();
-    for (const { text, weight } of [...clues].sort((a, b) => b.weight - a.weight)) {
+    for (const { text, weight, limit = Infinity } of [...clues].sort((a, b) => b.weight - a.weight)) {
+      const part = table.map(() => 0);
       for (const { word, stem } of split(text)) {
         if (seen.has(stem)) continue;
         seen.add(stem);
-        lookup(word, stem).forEach((v, i) => { score[i] += v * weight; });
+        lookup(word, stem).forEach((v, i) => { part[i] += v * weight; });
       }
+      const scale = Math.min(1, limit / Math.max(...part, 1e-9));
+      part.forEach((v, i) => { score[i] += v * scale; });
     }
     return score.map((s, i) => ({ name: table[i].name, score: s })).filter((t) => t.score > 0).sort((a, b) => b.score - a.score);
   };
