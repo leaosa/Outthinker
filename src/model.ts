@@ -24,7 +24,9 @@ interface Base {
   /** Giro em graus. */
   rot?: number;
 }
-export interface Video extends Base { type: "video"; yt: string; title: string; channel: string; why: string; moments: Moment[] }
+export interface Video extends Base { type: "video"; yt: string; title: string; channel: string; why: string; moments: Moment[];
+  /** Descrição, palavras-chave e gênero dados pelo YouTube: ajudam a escolher a categoria. */
+  about?: string; genre?: string }
 export interface Page extends Base { type: "page"; url: string; title: string; desc: string; site: string; image?: string; why: string }
 export interface Note extends Base { type: "note"; text: string; color: string }
 export interface Text extends Base { type: "text"; md: string; font: Font; color: string; size: number; wrap: boolean }
@@ -76,7 +78,11 @@ export const GROUP_COLORS: Record<string, [string, string]> = {
   cinza: ["#ececea", "#55534e"],
 };
 export const groupColor = (g: Pick<Group, "color">) => GROUP_COLORS[g.color] ?? GROUP_COLORS.cinza;
-export const nextColor = (doc: Doc) => Object.keys(GROUP_COLORS)[doc.groups.length % 5];
+/** A cor menos usada no quadro. O cinza fica para quem escolher. */
+export const nextColor = (doc: Doc) => {
+  const uses = (c: string) => doc.groups.filter((g) => g.color === c).length;
+  return Object.keys(GROUP_COLORS).slice(0, 5).reduce((a, b) => (uses(b) < uses(a) ? b : a));
+};
 export const NOTE_COLORS: Record<string, string> = {
   amarelo: "#fff3b8", branco: "#ffffff", roxo: "#e9e7fb", verde: "#dcefe3", rosa: "#fae0e8",
 };

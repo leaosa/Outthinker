@@ -8,6 +8,8 @@
 import { byGroup, CARD_W, GROUP_HEAD, type Doc, type Group, type Item, type Pin, type Stroke } from "./model";
 
 const GAP = 20;
+/** Entre um grupo e o de baixo sobra espaço para o nome dele, que cresce quando o quadro está afastado. */
+const BELOW = 68;
 /** Uma coluna do quadro. Um grupo ocupa uma ou mais. */
 const UNIT = CARD_W + GAP;
 const PAD = 17, INNER = 14;
@@ -18,7 +20,8 @@ interface At { x: number; y: number }
 export const byReading = <T extends At>(list: T[]) => [...list].sort((a, b) => a.y - b.y || a.x - b.x);
 const isPin = (o: Item): o is Pin => o.type !== "stroke";
 
-export function tidy(doc: Doc, height: Height) {
+/** `shape` é a proporção da tela (largura por altura): o quadro inteiro deve caber bem nela. */
+export function tidy(doc: Doc, height: Height, shape = 2.4) {
   const groups = byReading(doc.groups);
   const members = byGroup(doc);
   const inside = new Map(groups.map((g) => [g, byReading(members.get(g.id)!.filter(isPin))]));
@@ -44,12 +47,12 @@ export function tidy(doc: Doc, height: Height) {
     g.h = Math.max(140, Math.max(...bottoms) - INNER + PAD);
   }
 
-  // 2. Quantas colunas: um quadro mais largo que alto.
+  // 2. Quantas colunas: o quadro na proporção da tela.
   for (const o of loose) delete o.rot;
   const heights = new Map(loose.map((o) => [o, tall(o, CARD_W)]));
-  const area = groups.reduce((s, g) => s + (g.w + GAP) * (g.h + GAP), 0) + [...heights.values()].reduce((s, h) => s + UNIT * (h + GAP), 0);
+  const area = groups.reduce((s, g) => s + (g.w + GAP) * (g.h + BELOW), 0) + [...heights.values()].reduce((s, h) => s + UNIT * (h + GAP), 0);
   const widest = Math.max(1, ...groups.map(units));
-  const cols = Math.ceil(Math.max(4, widest, Math.round(Math.sqrt(area * 1.6) / UNIT)) / widest) * widest;
+  const cols = Math.max(shape > 1 ? 4 : 2, widest, Math.round(Math.sqrt(area * shape) / UNIT));
   const bottoms = Array(cols).fill(0) as number[];
 
   // 3. Grupos, sempre na mesma ordem de leitura em que estavam.
@@ -57,14 +60,14 @@ export function tidy(doc: Doc, height: Height) {
   for (const g of groups) {
     const u = units(g);
     let best = { c: 0, y: Infinity };
-    for (let c = 0; c + u <= cols; c += u) {
+    for (let c = 0; c + u <= cols; c++) {
       const low = Math.max(last.y, ...bottoms.slice(c, c + u));
       const y = low === last.y && c * UNIT < last.x ? low + 1 : low;
       if (y < best.y) best = { c, y };
     }
     last = { x: best.c * UNIT, y: best.y };
     Object.assign(g, last);
-    bottoms.fill(g.y + g.h + GAP, best.c, best.c + u);
+    bottoms.fill(g.y + g.h + BELOW, best.c, best.c + u);
     for (const o of inside.get(g)!) { o.x += g.x; o.y += g.y; }
   }
 

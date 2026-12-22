@@ -25,6 +25,25 @@ export async function videoInfo(yt: string): Promise<{ title: string; channel: s
   }
 }
 
+/** Descrição e gênero de um vídeo, lidos da página dele, sem chave de API. Usados só para escolher a categoria. */
+export async function videoAbout(yt: string): Promise<{ about: string; genre: string } | null> {
+  if (!inApp) return null;
+  return invoke<string>("fetch_preview", { url: `https://www.youtube.com/watch?v=${yt}`, kind: "html" }).then(readAbout).catch(() => null);
+}
+/** Nulo quando a página não é a do vídeo (aviso de cookies ou verificação). */
+export function readAbout(html: string): { about: string; genre: string } | null {
+  const json = <T>(key: string, value: string, none: T): T => {
+    const m = html.match(new RegExp(`"${key}":(${value})`));
+    try { return m ? (JSON.parse(m[1]) as T) : none; } catch { return none; }
+  };
+  const text = '"(?:[^"\\\\]|\\\\.)*"';
+  const long = json("shortDescription", text, ""), genre = json("category", text, ""), tags = json<string[]>("keywords", `\\[(?:${text},?)*\\]`, []);
+  if (!long && !genre) return null;
+  // Links, redes sociais e patrocínio falam do canal, não do vídeo.
+  const lines = long.split("\n").map((l) => l.trim()).filter((l) => l && !/https?:|www\.|@|instagram|patreon|apoia\.?se|inscreva|subscribe|cupom|patroc|sponsor/i.test(l));
+  return { about: `${lines.join(" ").slice(0, 300)} ${tags.join(", ").slice(0, 200)}`.trim(), genre };
+}
+
 /** Baixa uma imagem da internet pelo lado nativo, que não tem o bloqueio de CORS. Devolve um data: URL. */
 export async function download(src: string): Promise<string | null> {
   if (!inApp) return null;

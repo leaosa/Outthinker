@@ -9,6 +9,8 @@ import { setting, settings } from "./settings";
 import { bindText, itemById, type Point, type Selected, type Ui } from "./ui";
 
 const MIN_SCALE = 0.1;
+/** Abaixo disto não dá mais para ler os cartões: os nomes dos grupos viram etiquetas de tamanho fixo na tela. */
+const FAR = 0.5;
 const MAX_SCALE = 4;
 /** Painel (300) mais a margem dele; ver .panel em styles.css. */
 const PANEL_W = 312;
@@ -117,6 +119,7 @@ export class Board {
     this.world.classList.toggle("gliding", smooth && !still());
     this.world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
     this.world.style.setProperty("--k", String(1 / scale));
+    this.root.classList.toggle("far", scale < FAR);
     this.drawGrid();
     if (smooth && !still()) {
       this.bar.classList.add("away");

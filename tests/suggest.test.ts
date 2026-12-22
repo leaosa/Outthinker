@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { emptyDoc, newNote, newPage, newVideo } from "../src/model";
-import { clusters, near, suggest, tokens } from "../src/suggest";
+import { readFileSync } from "node:fs";
+import { read } from "../src/meaning";
+import { categories, isVague, near, suggest, tokens, topicOf } from "../src/suggest";
+
+const file = readFileSync("public/sentidos.bin");
+read(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer);
 
 function board() {
   const d = emptyDoc();
@@ -28,12 +33,47 @@ describe("sugestão de grupo", () => {
   });
 });
 
-it("junta itens soltos com o mesmo assunto, sem repetir item", () => {
-  const pages = [1, 2, 3].map((i) => newPage(`https://receitas.com/${i}`, { title: `Prato ${"abc"[i - 1]}` }));
-  const rest = [newNote({ text: "viagem para Recife" }), newNote({ text: "ligar para o banco" })];
-  const out = clusters([...pages, ...rest]);
-  expect(out).toHaveLength(1);
-  expect(out[0].items).toEqual(pages);
+describe("assunto", () => {
+  it.each([
+    ["Pintando uma paisagem com aquarela", "Arte"], ["Watercolor landscape for beginners", "Arte"], ["Os 12 princípios da animação", "Animação"],
+    ["Aprenda violão em 10 minutos", "Música"], ["Beethoven Symphony No. 9", "Música"], ["Bolo de cenoura fofinho", "Receitas"],
+    ["Nietzsche explained", "Cultura"], ["10 dias mochilando pela Patagônia", "Vida e viagem"], ["Rust ownership explained", "Tecnologia"],
+  ])("%s: %s", (title, topic) => expect(topicOf(newVideo("aaaaaaaaaaa", { title }))).toBe(topic));
+
+  it("notas e páginas também", () => {
+    expect(topicOf(newNote({ text: "treinar hachura e perspectiva" }))).toBe("Arte");
+    expect(topicOf(newPage("https://github.com/x/y", { title: "x/y" }))).toBe("Tecnologia");
+  });
+  it("a descrição decide quando o título não diz nada", () => {
+    const v = newVideo("aaaaaaaaaaa", { title: "Episódio 12" });
+    expect([topicOf(v), isVague(v)]).toEqual([null, true]);
+    v.about = "Receita de massa fresca com molho de tomate";
+    expect([topicOf(v), isVague(v)]).toEqual(["Receitas", false]);
+  });
+});
+
+it("palavra parecida com o nome do grupo já basta para sugerir", () => {
+  const d = board();
+  d.groups[0].name = "Pintura";
+  expect(suggest(d, newNote({ text: "testar aquarela" }))?.id).toBe("luz");
+});
+
+describe("categorias", () => {
+  const video = (title: string, channel = "") => newVideo(title.padEnd(11), { title, channel });
+  const names = (list: ReturnType<typeof categories>) => list.map((c) => [c.name, c.items.length]);
+  it("junta por assunto, e o que sobra por canal ou tipo, sem perder nem repetir item", () => {
+    const items = [
+      video("Desenhar rostos"), video("Oil painting process"), video("Escultura em argila"), video("Receita de pão"), video("Easy pasta recipe"), video("Bolo simples"),
+      video("Zxq um", "Canal X"), video("Zxq dois", "Canal X"), video("Zxq três", "Canal X"), newNote({ text: "ok" }), newNote({ text: "hmm" }),
+    ];
+    const out = categories(items);
+    expect(names(out)).toEqual([["Arte", 3], ["Receitas", 3], ["Canal X", 3], ["Anotações", 2]]);
+    expect(new Set(out.flatMap((c) => c.items)).size).toBe(items.length);
+  });
+  it("aproveita a categoria que já existe, mesmo para um item só; sozinho não cria uma nova", () => {
+    expect(categories([video("Oil painting process")])).toEqual([]);
+    expect(names(categories([video("Oil painting process")], ["Arte"]))).toEqual([["Arte", 1]]);
+  });
 });
 
 it("perto disto: primeiro os do mesmo grupo", () => {

@@ -2,12 +2,23 @@
  * Sugestão de grupo, feita no próprio aparelho: compara as palavras, o canal e o site do item com o que já
  * está em cada grupo. Só sugere quando um grupo ganha com folga; quem decide é a pessoa.
  */
-import { byGroup, fold, groupOf, titleOf, wordsOf, type Doc, type Group, type Item } from "./model";
+import { byGroup, fold, groupOf, hostOf, titleOf, wordsOf, type Doc, type Group, type Item, type Pin } from "./model";
+import { version } from "./meaning";
+import { TOPICS, topicFinder } from "./topics";
 
-const COMMON = new Set(("para como mais muito pela pelo pelas pelos esse essa isso este esta isto aquele aquela quando onde porque sobre entre " +
-  "voce voces nosso nossa seus suas minha meus minhas tambem ainda depois antes todo toda todos todas cada fazer feito sendo sera foram " +
-  "estao tudo nada algo aqui agora hoje novo nova melhor melhores video videos youtube http https www html with from this that your what when " +
-  "have will into about they them then than just only over under best full official oficial episodio parte aula curso").split(" "));
+/** Palavras que aparecem em qualquer assunto. */
+const COMMON = new Set((
+  "about after agora ainda algo all also and ano anos antes any aos apenas aquela aquele aqui are assim ate aula back because " +
+  "been before being bem best bom but cada can cidade coisa com como could curso das day depois deus dia did dois don't dos ela " +
+  "ele eles entao entre episodio era essa esse esta estao este estou even faz fazer feito first foi for foram from full get " +
+  "going good got grande had has have her here him his hoje how html http https i'm into isso isto it's its just know like made " +
+  "mais make mas may melhor melhores mesmo meu meus mim minha minhas more most much muito nada nao nas need nem new nos nossa " +
+  "nosso not nova novo now nunca off official oficial onde one only other our out outros over para parte pela pelas pelo pelos " +
+  "people pessoas pode por porque qual quando que quem quer quero really right said sao see sei sem sempre sendo ser sera seu " +
+  "seus she should sobre some sou still sua suas take tambem tao tem tempo tenho ter than that the their them then there these " +
+  "they think this time toda todas todo todos too tudo two uma under vai ver very vez video videos voce voces vou want was way " +
+  "well were what when where which who why will with would www year years you your youtube"
+).split(" "));
 
 const known = new Map<string, string[]>();
 
@@ -21,23 +32,29 @@ export function tokens(text: string): string[] {
   return words;
 }
 
+const stem = (w: string) => (w.length > 4 ? w.replace(/(?:e?s)$/, "") : w);
+/** Expressões que enganam: "ao vivo" não é vida, "melhores momentos" não é família. */
+const PHRASES = /\b(?:ao vivo|melhores momentos|behind the scenes|(?:of )?all time|passo a passo|part[e]? \d+)\b/g;
+const wordsIn = (text: string) => (fold(text.replace(/https?:\/\/\S+/g, " ")).replace(PHRASES, " ").replace(/\bstop[ -]motion\b/g, "stopmotion").match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !COMMON.has(w) && !/^\d+$/.test(w));
 function split(text: string): string[] {
-  const plain = fold(text.replace(/https?:\/\/\S+/g, " "));
   // Corta o plural simples, para "cores" e "cor", "sons" e "som" não ficarem tão longe.
-  return [...new Set((plain.match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !COMMON.has(w) && !/^\d+$/.test(w)).map((w) => (w.length > 4 ? w.replace(/(?:e?s)$/, "") : w)))];
+  return [...new Set(wordsIn(text).map(stem))];
 }
 const channelOf = (o: Item) => (o.type === "video" ? fold(o.channel) : "");
 const siteOf = (o: Item) => (o.type === "page" ? fold(o.site) : "");
 
 export function suggest(doc: Doc, item: Item, members = byGroup(doc)): Group | null {
-  const words = tokens(wordsOf(item));
-  if (!doc.groups.length) return null;
-  const about = doc.groups.map((g) => {
+  const words = tokens(wordsOf(item)), topic = topicOf(item);
+  // "Vídeos" ou "Páginas" junta de tudo: as palavras de lá não dizem nada.
+  const groups = doc.groups.filter((g) => !isKindGroup(g));
+  if (!groups.length) return null;
+  const about = groups.map((g) => {
     const items = (members.get(g.id) ?? []).filter((o) => o.id !== item.id);
     return { g, name: new Set(tokens(g.name)), items, words: items.map((o) => new Set(tokens(wordsOf(o)))) };
   });
   const scores = about.map(({ g, name, items, words: theirs }) => {
-    let score = 0;
+    // "Pintura" ou "Aquarelas" também servem para o que é de Arte.
+    let score = !topic ? 0 : fold(g.name) === fold(topic) ? 4 + Math.min(4, topicsOf(item)[0].score / 3) : findTopics([{ text: g.name, weight: 3 }])[0]?.name === topic ? 3 : 0;
     for (const w of words) {
       if (name.has(w)) score += 4;
       const here = theirs.filter((t) => t.has(w)).length;
@@ -52,31 +69,112 @@ export function suggest(doc: Doc, item: Item, members = byGroup(doc)): Group | n
   return first.score >= 2 && first.score >= (second?.score ?? 0) * 1.4 ? first.g : null;
 }
 
-/** Junta itens sem grupo que têm assunto em comum. Devolve o nome e os itens de cada grupo novo. */
-export function clusters(items: Item[], min = 3): { name: string; items: Item[] }[] {
-  const left = new Set(items);
-  const keys = new Map<string, { name: string; items: Item[] }>();
-  const add = (key: string, name: string, o: Item) => {
-    const k = keys.get(key) ?? { name, items: [] };
-    k.items.push(o);
-    keys.set(key, k);
+const findTopics = topicFinder((text) => wordsIn(text).map((word) => ({ word, stem: stem(word) })));
+const cache = new WeakMap<Item, { key: string; topics: ReturnType<typeof findTopics> }>();
+/** Assuntos prováveis de um item. O título e o que a pessoa escreveu valem mais que o canal, e o canal mais que a descrição. */
+export function topicsOf(o: Item) {
+  const key = `${version}|${wordsOf(o)}|${o.type === "video" ? `${o.about ?? ""}|${o.genre ?? ""}` : ""}`, old = cache.get(o);
+  if (old?.key === key) return old.topics;
+  const topics = o.type === "video" ? findTopics([{ text: `${o.title} ${o.why}`, weight: 3 }, { text: o.channel, weight: 2 }, { text: `${o.moments.map((m) => m.label).join(" ")} ${o.about ?? ""}`, weight: 1 }], "", o.genre)
+    : o.type === "page" ? findTopics([{ text: `${o.title} ${o.why}`, weight: 3 }, { text: o.desc, weight: 1 }], hostOf(o.url))
+    : findTopics([{ text: wordsOf(o), weight: 2 }]);
+  cache.set(o, { key, topics });
+  return topics;
+}
+/** Pontos para o app confiar num assunto, e para formar categoria com um par só. */
+export const LIKELY = 2, SURE = 6;
+export const topicOf = (o: Item): string | null => { const [a] = topicsOf(o); return a && a.score >= LIKELY ? a.name : null; };
+
+/** Para o que não tem assunto claro: agrupa pelo tipo. */
+const KINDS: Partial<Record<Item["type"], string>> = { video: "Outros vídeos", page: "Outras páginas", note: "Anotações", text: "Anotações", image: "Imagens" };
+/** Nome que o próprio app deu a um grupo. */
+export const isOwnName = (name: string) => Object.values(KINDS).includes(name) || TOPICS.some((t) => t.name === name);
+/** Vídeo de que só se sabe o título, e ele não basta para escolher o assunto. */
+export const isVague = (o: Item) => o.type === "video" && o.about === undefined && (topicsOf(o)[0]?.score ?? 0) < SURE;
+export const isKindGroup = (g: Pick<Group, "name">) => Object.values(KINDS).includes(g.name);
+
+export interface Category { name: string; items: Item[] }
+
+/**
+ * Separa itens sem grupo em categorias, da pista mais clara para a mais fraca:
+ *
+ * 1. o assunto, pelas palavras conhecidas (topics.ts);
+ * 2. a companhia: mesmo canal ou site de quem já tem categoria, ou palavras raras em comum;
+ * 3. um assunto próprio do quadro: canal, site ou palavra que se repete e o app não conhecia;
+ * 4. o tipo, para nada ficar perdido.
+ *
+ * Uma categoria nova precisa de dois itens. `existing` são os grupos do quadro, que aceitam um só.
+ */
+export function categories(items: Item[], existing: string[] = []): Category[] {
+  const all = items.filter((o): o is Pin => o.type !== "stroke"), left = new Set<Item>(all), out = new Map<string, Category>();
+  const have = new Set(existing.map(fold));
+  const put = (name: string, list: Item[]) => {
+    const c = out.get(name) ?? { name, items: [] };
+    for (const o of list) if (left.delete(o)) c.items.push(o);
+    out.set(name, c);
   };
-  for (const o of items) {
-    if (o.type === "video" && o.channel) add(`c:${fold(o.channel)}`, o.channel, o);
-    if (o.type === "page" && o.site) add(`s:${fold(o.site)}`, o.site, o);
-    const original = wordsOf(o).match(/[\p{L}\p{N}]{3,}/gu) ?? [];
-    for (const w of tokens(wordsOf(o)).filter((t) => t.length > 3)) {
-      const pretty = original.find((p) => tokens(p)[0] === w) ?? w;
-      add(`w:${w}`, pretty[0].toUpperCase() + pretty.slice(1).toLowerCase(), o);
+  const open = (name: string) => out.has(name) || have.has(fold(name));
+
+  /** Num quadro grande, um par de cartões ainda não é uma categoria. */
+  const least = (small: number) => small + (all.length > 20 ? 1 : 0);
+
+  // 1. Assunto. Quem ficaria sozinho tenta o segundo assunto mais provável, se já houver gente lá.
+  const first = new Map<string, Item[]>();
+  for (const o of all) { const t = topicOf(o); if (t) first.set(t, [...(first.get(t) ?? []), o]); }
+  for (const [name, list] of first) if (list.length >= least(2) || (list.length > 1 && list.every((o) => topicsOf(o)[0].score >= SURE)) || have.has(fold(name))) put(name, list);
+  for (const o of [...left]) { const t = topicsOf(o).find((t) => open(t.name)); if (t) put(t.name, [o]); }
+
+  // 2. Companhia. Uma palavra vale mais quanto menos cartões a usam.
+  const bag = new Map(all.map((o) => [o, new Set(tokens(`${wordsOf(o)} ${o.type === "video" ? o.about ?? "" : ""}`))]));
+  const uses = new Map<string, number>();
+  for (const words of bag.values()) for (const w of words) uses.set(w, (uses.get(w) ?? 0) + 1);
+  const home = (o: Pin) => (o.type === "video" ? fold(o.channel) : o.type === "page" ? fold(o.site) : "");
+  for (const o of [...left] as Pin[]) {
+    const votes = new Map<string, number>();
+    for (const c of out.values()) {
+      let score = 0;
+      for (const p of c.items as Pin[]) {
+        if (home(o) && home(o) === home(p)) score += 3;
+        for (const w of bag.get(o)!) if (w.length > 3 && bag.get(p)!.has(w)) score += 2 / (uses.get(w)! - 1);
+      }
+      votes.set(c.name, score);
     }
+    const [a, b] = [...votes].sort((x, y) => y[1] - x[1]);
+    if (a && a[1] >= 1.5 && a[1] >= (b?.[1] ?? 0) * 1.5) put(a[0], [o]);
   }
-  const out: { name: string; items: Item[] }[] = [];
-  for (;;) {
-    const best = [...keys.values()].map((k) => ({ name: k.name, items: k.items.filter((o) => left.has(o)) })).filter((k) => k.items.length >= min).sort((a, b) => b.items.length - a.items.length)[0];
-    if (!best) return out;
-    best.items.forEach((o) => left.delete(o));
-    out.push(best);
-  }
+
+  // 3. Assuntos próprios deste quadro.
+  const own = (min: number, keysOf: (o: Item) => [key: string, name: string][]) => {
+    const keys = new Map<string, Category>();
+    for (const o of left) for (const [key, name] of keysOf(o)) {
+      const c = keys.get(key) ?? { name, items: [] };
+      c.items.push(o);
+      keys.set(key, c);
+    }
+    for (;;) {
+      let best: Category | null = null;
+      for (const c of keys.values()) {
+        c.items = c.items.filter((o) => left.has(o));
+        if (c.items.length >= (have.has(fold(c.name)) ? 1 : min) && c.items.length > (best?.items.length ?? 0)) best = c;
+      }
+      if (!best) return;
+      put(best.name, best.items);
+      best.items = [];
+    }
+  };
+  const min = all.length > 8 ? least(3) : 2;
+  own(min, (o) => (o.type === "video" && o.channel ? [[fold(o.channel), o.channel]] : o.type === "page" && o.title && o.site ? [[fold(o.site), o.site]] : []));
+  own(min, (o) => {
+    const original = wordsOf(o).match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+    return tokens(wordsOf(o)).filter((t) => t.length > 4).map((w) => {
+      const pretty = original.find((p) => tokens(p)[0] === w) ?? w;
+      return [w, pretty[0].toUpperCase() + pretty.slice(1).toLowerCase()];
+    });
+  });
+
+  // 4. Tipo.
+  own(2, (o) => { const k = KINDS[o.type]; return k ? [[k, k]] : []; });
+  return [...out.values()].sort((a, b) => Number(isKindGroup(a)) - Number(isKindGroup(b)) || b.items.length - a.items.length);
 }
 
 /** Os mais próximos de um item: primeiro os do mesmo grupo, depois pela distância. */

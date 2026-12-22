@@ -10,15 +10,16 @@ import { TextEditor } from "./editor";
 import { icon } from "./icons";
 import { decodeDataUrl, isVideoFile, mediaUrl, readMedia, saveMedia } from "./media";
 import { BoardMenu } from "./menu";
-import { boardName, CARD_W, count, freeSpot, groupOf, hostOf, newId, newPage, newPicture, newText, newVideo, placeInGroup, readTakeout, titleOf, wordsOf, type Group, type Item } from "./model";
+import { boardName, CARD_W, count, freeSpot, fold, groupOf, hostOf, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, titleOf, wordsOf, type Doc, type Item } from "./model";
 import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
 import { ALL_MAX, details, inbox, inboxOf } from "./panel";
 import { Popup, shortcuts, type Entry } from "./popup";
-import { download, getPreview, videoInfo } from "./preview";
+import { loadMeaning } from "./meaning";
+import { download, getPreview, videoAbout, videoInfo } from "./preview";
 import { GRIDS, setting, settings, type Grid } from "./settings";
 import { Sketch } from "./sketch";
 import { Store } from "./store";
-import { clusters, suggest } from "./suggest";
+import { categories, isOwnName, isVague, suggest } from "./suggest";
 import { tidy } from "./tidy";
 import { setupTitlebar } from "./titlebar";
 import { createNote, itemById, type Point, type Tool, type Ui } from "./ui";
@@ -109,7 +110,7 @@ const ui: Ui = {
     else patch(id, (o) => { if (o.type === "image") { if (o.paused) delete o.paused; else o.paused = true; } });
   },
   toggleAuto() {
-    if (!store.doc.auto) return organize("Tudo em colunas. O que você mover se encaixa de novo.");
+    if (!store.doc.auto || unsorted()) return organize("Tudo em colunas. O que você mover se encaixa de novo.");
     store.change((d) => { d.auto = false; });
     say("Agora cada coisa fica onde você soltar.", "Desfazer", store.undo);
   },
@@ -119,7 +120,7 @@ const ui: Ui = {
   say,
 };
 ui.height = measurer(ui);
-store.tidy = (doc) => tidy(doc, ui.height);
+store.tidy = (doc) => tidy(doc, ui.height, ui.compact ? 0.6 : 2.4);
 let afterRender: (() => void) | null = null;
 /** Chegou um título ou imagem: o cartão mudou de altura e as colunas precisam se ajustar. */
 let resized = false;
@@ -136,6 +137,9 @@ const menu = new BoardMenu(ui, () => {
   Object.assign(ui, { selected: null, detail: null, editing: null, tool: "select" });
   panelScroll.clear();
   asked.clear();
+  readOnce.clear();
+  late.clear();
+  organizing = null;
   scroll.scrollTop = 0;
   clearSearch();
 }, () => renderName(), (f) => void takeFiles([f]));
@@ -146,30 +150,93 @@ const toFront = (items: Item[], o: Item) => items.push(...items.splice(items.ind
 
 // ---- organizar ----
 
-/** Leva "Para organizar" para o quadro, junta por assunto e liga as colunas. Um passo só no desfazer. */
-function organize(text: string) {
-  const list = inboxOf(ui).slice(0, ALL_MAX);
+/**
+ * Cartões à espera do título ou da descrição, e o grupo em que o app os deixou enquanto isso. Quando tudo chega, a
+ * categoria deles é escolhida de novo, a não ser que a pessoa já tenha mudado o cartão de lugar.
+ */
+const late = new Map<string, string | undefined>();
+/** Grupos criados desde que a pessoa pediu para organizar. Quando os títulos chegam, eles são refeitos. */
+let organizing: Set<string> | null = null;
+const untitled = (o: Item) => (o.type === "video" || (o.type === "page" && settings.previews)) && !o.title;
+const lacksAbout = (o: Item) => settings.previews && isVague(o) && !readOnce.has(keyOf(o));
+/** Ainda dá para saber mais deste item pela internet? */
+const unknown = (o: Item) => inApp && navigator.onLine && (untitled(o) || lacksAbout(o)) && asked.get(keyOf(o)) !== false;
+
+/** Põe cada item no grupo que combina e cria as categorias que faltam. Devolve quantas criou. */
+function sortInto(d: Doc, fresh: Item[]): number {
+  const left: Item[] = [], blank: Item[] = [];
+  for (const o of fresh) {
+    if (untitled(o) && unknown(o)) { blank.push(o); continue; }
+    const g = suggest(d, o);
+    if (g) placeInGroup(d, o, g, ui.height);
+    else left.push(o);
+  }
+  // O que já estava solto ajuda a formar uma categoria nova, mas sozinho não sai do lugar.
+  const loose = d.items.filter((o) => o.placed && o.type !== "stroke" && !fresh.includes(o) && !unknown(o) && !groupOf(d, o));
   let made = 0;
+  for (const c of categories([...left, ...loose], d.groups.map((g) => g.name))) {
+    if (!c.items.some((o) => left.includes(o))) continue;
+    let g = d.groups.find((o) => fold(o.name) === fold(c.name));
+    if (!g) d.groups.push((g = { id: newId(), name: c.name, color: nextColor(d), x: 0, y: 1e6 + made++ * 1000, w: widthFor(c.items.length), h: 140 }));
+    for (const o of c.items) placeInGroup(d, o, g, ui.height);
+  }
+  toTop([...blank, ...left.filter((o) => !groupOf(d, o))]);
+  return made;
+}
+/** Categoria grande abre mais colunas, para não virar uma tira comprida. */
+const widthFor = (n: number) => (n <= 6 ? 2 : n <= 12 ? 3 : n <= 16 ? 4 : 5) * (CARD_W + 20) - 20;
+
+/** Pede o que falta saber destes itens. */
+function lookUp(items: Item[]): number {
+  const list = items.filter(unknown);
+  for (const o of list) { late.set(o.id, groupOf(store.doc, o)?.id); want(o); }
+  return list.length;
+}
+/** Chegou tudo que ia chegar: escolhe de novo a categoria do que estava à espera. */
+function settle() {
+  if (!late.size) return;
+  let made = 0;
+  if (store.doc.auto) store.live((d) => {
+    // Organizando tudo, começa de novo com o que se sabe agora. Senão, só mexe no que estava à espera e ninguém moveu.
+    const again = d.groups.filter((g) => organizing?.has(g.id)), had = new Set([...late.values(), ...again.map((g) => g.id)]);
+    const list = [...new Set([...again.flatMap((g) => membersOf(d, g)), ...d.items.filter((o) => late.has(o.id) && o.placed && groupOf(d, o)?.id === late.get(o.id))])];
+    for (const o of list) o.placed = false;
+    // Só some o grupo que o próprio app criou.
+    d.groups = d.groups.filter((g) => !again.includes(g) && (!had.has(g.id) || !isOwnName(g.name) || membersOf(d, g).length));
+    made = sortInto(d, list);
+  });
+  late.clear();
+  resized = true;
+  if (organizing) { afterRender = board.fit; say(made ? `Tudo organizado, com ${news(made)}.` : "Tudo organizado.", "Desfazer", store.undo); }
+  organizing = null;
+  refresh();
+}
+const news = (n: number) => `${n} ${n === 1 ? "categoria nova" : "categorias novas"}`;
+
+/** Leva tudo que está sem grupo para uma categoria e liga as colunas. Um passo só no desfazer. */
+function organize(text: string) {
+  const inbox = inboxOf(ui).slice(0, ALL_MAX);
+  const old = new Set(store.doc.groups.map((g) => g.id));
+  let made = 0, list: Item[] = [];
   store.change((d) => {
     d.auto = true;
-    const left: Item[] = [];
-    for (const o of list) {
-      const g = suggest(d, o);
-      if (g) placeInGroup(d, o, g, ui.height);
-      else left.push(o);
-    }
-    for (const c of clusters(left)) {
-      const names = ["laranja", "roxo", "verde", "rosa", "azul"];
-      const g: Group = { id: newId(), name: c.name, color: names[d.groups.length % names.length], x: 0, y: 1e6 + made++ * 1000, w: 460, h: 140 };
-      d.groups.push(g);
-      for (const o of c.items) placeInGroup(d, o, g, ui.height);
-    }
-    toTop(left.filter((o) => !o.placed));
+    list = [...inbox, ...looseOf(d)];
+    made = sortInto(d, list);
   });
+  organizing = lookUp(list) ? new Set(store.doc.groups.filter((g) => !old.has(g.id)).map((g) => g.id)) : null;
   ui.selected = null;
   afterRender = board.fit;
-  say(text || `${count(list.length)} no quadro${made ? `, com ${made} ${made === 1 ? "grupo novo" : "grupos novos"}` : ""}.`, "Desfazer", store.undo);
+  if (organizing) say("Lendo os títulos e as descrições para escolher as categorias.", "Desfazer", store.undo);
+  else say(made ? `Tudo organizado, com ${news(made)}.` : text || `${count(inbox.length)} no quadro.`, "Desfazer", store.undo);
 }
+const looseOf = (d: Doc) => d.items.filter((o) => o.placed && o.type !== "stroke" && !groupOf(d, o));
+/** Ainda há o que organizar? Um item solto que não combina com nada não conta. */
+function unsorted(): boolean {
+  if (inboxOf(ui).length) return true;
+  const d = store.doc, loose = looseOf(d);
+  return loose.some((o) => suggest(d, o)) || categories(loose, d.groups.map((g) => g.name)).length > 0;
+}
+
 /** No automático, o que chega sem grupo entra antes de tudo que está solto. */
 const toTop = (list: Item[]) => list.forEach((o, i) => Object.assign(o, { x: i, y: -1e6, placed: true }));
 
@@ -177,19 +244,30 @@ const toTop = (list: Item[]) => list.forEach((o, i) => Object.assign(o, { x: i, 
 
 /** O que já foi pedido neste quadro. Falso: não deu, tenta de novo quando a internet voltar. */
 const asked = new Map<string, boolean>();
+/** Vídeos cuja página já foi lida: sem descrição lá, não adianta pedir de novo. */
+const readOnce = new Set<string>();
 const queue: (() => Promise<void>)[] = [];
 let busy = 0;
 
+const keyOf = (o: Item) => (o.type === "video" ? o.yt : o.type === "page" ? o.url : "");
+
 function want(item: Item, fresh = false) {
-  const key = item.type === "video" ? item.yt : item.type === "page" ? item.url : "";
-  if (!key || (!fresh && (item.type === "page" ? item.title || !settings.previews : (item as { title: string }).title)) || (!fresh && asked.has(key))) return;
-  if (!inApp) return;
+  const key = keyOf(item);
+  if (!key || !inApp || (!fresh && (asked.has(key) || !(untitled(item) || (late.has(item.id) && lacksAbout(item)))))) return;
   asked.set(key, true);
-  const from = store.id;
+  const from = store.id, deep = settings.previews && late.has(item.id);
   queue.push(async () => {
+    if (from !== store.id) return;
     let fields: Partial<Item> | null = null;
-    if (item.type === "video") fields = await videoInfo(item.yt);
-    else {
+    if (item.type === "video") {
+      const info = item.title && !fresh ? { title: item.title, channel: item.channel } : await videoInfo(item.yt);
+      // A descrição é uma página inteira: só vale a pena quando o título não basta para escolher a categoria.
+      if (info) fields = info;
+      if (info && (deep || fresh) && isVague({ ...item, ...info, about: undefined })) {
+        fields = { ...info, ...(await videoAbout(item.yt)) };
+        readOnce.add(key);
+      }
+    } else {
       const p = await getPreview(key);
       if (p) {
         const raw = p.image ? decodeDataUrl(p.image) : null;
@@ -199,7 +277,8 @@ function want(item: Item, fresh = false) {
     }
     if (from !== store.id) return;
     if (!fields) { asked.set(key, false); if (fresh) say("Não consegui buscar a prévia deste link."); return; }
-    store.live((d) => d.items.forEach((o) => { if ((o.type === "video" && o.yt === key) || (o.type === "page" && o.url === key)) Object.assign(o, fields); }));
+    asked.delete(key); // desfazer pode trazer o item de volta sem título
+    store.live((d) => d.items.forEach((o) => { if (keyOf(o) === key) Object.assign(o, fields); }));
     resized = true;
     refresh();
     if (fresh) say("Prévia atualizada.");
@@ -209,11 +288,12 @@ function want(item: Item, fresh = false) {
 function pump() {
   while (busy < 4 && queue.length) {
     busy++;
-    void queue.shift()!().catch(() => {}).finally(() => { busy--; pump(); });
+    void queue.shift()!().catch(() => {}).finally(() => { busy--; pump(); if (!busy) settle(); });
   }
 }
 window.addEventListener("online", () => {
   for (const [key, ok] of asked) if (!ok) asked.delete(key);
+  readOnce.clear();
   refresh();
 });
 
@@ -264,9 +344,10 @@ async function add(c: Captured, at?: Point, shared = false): Promise<boolean> {
       for (const o of fresh) {
         if (at) { Object.assign(o, { x: Math.round(at.x), y: Math.round(y), placed: true }); y += ui.height(o, o.w) + 14; }
         d.items.push(o);
-        if (d.auto && !at) { const g = suggest(d, o); if (g) placeInGroup(d, o, g, ui.height); else toTop([o]); }
       }
+      if (d.auto && !at) sortInto(d, fresh);
     });
+    if (store.doc.auto && !at) lookUp(fresh);
   }
   const last = fresh[0] ?? seen;
   if (last && at) ui.selected = { kind: "item", id: last.id };
@@ -285,7 +366,12 @@ async function add(c: Captured, at?: Point, shared = false): Promise<boolean> {
 function importCsv(text: string) {
   const rows = readTakeout(text), have = new Set(store.doc.items.map((o) => (o.type === "video" ? o.yt : "")));
   const fresh = rows.filter((r) => !have.has(r.yt)), skipped = rows.length - fresh.length;
-  if (fresh.length) store.change((d) => d.items.push(...fresh.map((r) => newVideo(r.yt, r.addedAt ? { addedAt: r.addedAt } : {}))));
+  const videos = fresh.map((r) => newVideo(r.yt, r.addedAt ? { addedAt: r.addedAt } : {}));
+  if (videos.length) store.change((d) => {
+    d.items.push(...videos);
+    if (d.auto) sortInto(d, videos);
+  });
+  if (store.doc.auto) lookUp(videos);
   say(!rows.length ? "Não encontrei vídeos neste arquivo. Use o CSV da playlist do Google Takeout." : `${fresh.length} vídeos importados${skipped ? `, ${skipped} já estavam aqui` : ""}.`);
 }
 
@@ -719,7 +805,7 @@ window.addEventListener("drop", (e) => {
 stage.append(board.root, scroll, top, tools, zoom, options, scrim, side);
 app.append(stage, status, watch.root, sketch.root, menu.root, popup.root, toast, picker);
 setupTitlebar(async () => { editor.close(); (document.activeElement as HTMLElement | null)?.blur(); await store.flush(); });
-await store.load();
+await Promise.all([store.load(), loadMeaning("/sentidos.bin")]);
 if (store.problem) say(store.problem);
 render();
 void document.fonts.ready.then(refresh);

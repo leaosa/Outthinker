@@ -23,7 +23,10 @@ Roda no **Windows**, no **Linux** e no **Android**. Sem conta, sem servidor: os 
   descrição e imagem; vídeos ganham capa e canal.
 - **Sugere o grupo.** O que chega espera em *Para organizar*, com uma sugestão feita no próprio aparelho, pelas
   palavras, pelo canal e pelo site. Nada sai do lugar sem você pedir.
-- **Organiza sozinho, se você quiser.** O botão *Organizar* arruma tudo em colunas e mantém assim.
+- **Organiza sozinho, se você quiser.** O botão *Organizar* separa tudo em poucas categorias largas (Arte, Música,
+  Vida e viagem...), arruma em colunas e mantém assim.
+- **Nada do seu quadro sai do aparelho.** As categorias são escolhidas por um dicionário de sentidos em português e
+  inglês que vem dentro do app. A internet só é usada para ler título, capa e descrição no próprio site do link.
 - **Pensa junto com o vídeo.** O modo foco mostra só o vídeo, o motivo de ter guardado, momentos marcados e o que está perto dele no quadro.
 - **Textos, notas e desenhos.** Markdown com tarefas, notas coloridas, caneta, marcador e marca-texto.
 - **Imagens e GIFs.** Girar, redimensionar, recortar sem perder o original, pausar a animação. As imagens só carregam perto da tela.
@@ -39,7 +42,9 @@ A tecla `?` mostra todos os atalhos.
 | Onde | O quê |
 | --- | --- |
 | `src/model.ts` | O quadro como dados: itens, grupos, espaço livre, leitura segura do arquivo |
-| `src/tidy.ts`, `src/suggest.ts` | Arrumar em colunas e sugerir grupos, sem tocar na tela |
+| `src/tidy.ts`, `src/suggest.ts` | Arrumar em colunas, sugerir grupos e criar categorias, sem tocar na tela |
+| `src/topics.ts`, `src/meaning.ts` | Os assuntos que o app conhece e o dicionário de sentidos |
+| `scripts/sentidos.py` | Gera o dicionário (`public/sentidos.bin`) |
 | `src/board.ts`, `src/card.ts` | O quadro na tela: só o cartão que mudou é redesenhado |
 | `src/store.ts`, `src/boards.ts` | Desfazer, salvar sozinho e trocar de quadro |
 | `src/file.ts` | O arquivo `.board` e os formatos dos dois apps de origem |
@@ -70,3 +75,7 @@ instalador; no Linux, um AppImage; no Android, um APK de teste.
 ## Licença
 
 [GPL-3.0](LICENSE). A fonte Excalifont é distribuída sob a [SIL Open Font License](https://openfontlicense.org).
+
+O dicionário de sentidos (`public/sentidos.bin`) é uma versão reduzida do
+[ConceptNet Numberbatch 19.08](https://github.com/commonsense/conceptnet-numberbatch), de Robyn Speer, Joshua Chin e
+Catherine Havasi, e segue a licença dele, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
