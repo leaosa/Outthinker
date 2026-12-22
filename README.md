@@ -26,7 +26,7 @@ Roda no **Windows**, no **Linux** e no **Android**. Sem conta, sem servidor: os 
 - **Organiza sozinho, se você quiser.** O botão *Organizar* separa tudo em poucas categorias largas (Arte, Música,
   Vida e viagem...), arruma em colunas e mantém assim.
 - **Nada do seu quadro sai do aparelho.** As categorias são escolhidas por um dicionário de sentidos em português e
-  inglês que vem dentro do app. A internet só é usada para ler título, capa e descrição no próprio site do link.
+  inglês que vem dentro do app. Para organizar, a internet só serve para ler título, capa e descrição no próprio site do link.
 - **Pensa junto com o vídeo.** O modo foco mostra só o vídeo, o motivo de ter guardado, momentos marcados e o que está perto dele no quadro.
 - **Textos, notas e desenhos.** Markdown com tarefas, notas coloridas, caneta, marcador e marca-texto.
 - **Imagens e GIFs.** Girar, redimensionar, recortar sem perder o original, pausar a animação. As imagens só carregam perto da tela.
