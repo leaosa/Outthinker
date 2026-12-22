@@ -1,0 +1,11 @@
+node_modules
+dist
+*.log
+*.local
+.DS_Store
+.env
+.env.*
+# Quadros e exportações pessoais nunca entram no repositório
+*.board
+*.csv
+!tests/fixtures/*

@@ -1,0 +1,630 @@
+/** Quadro livre: arrastar, girar, zoom, ímã, grupos, notas e desenho. */
+import { card, signature } from "./card";
+import { button, el, iconButton } from "./dom";
+import { still } from "./fly";
+import { icon } from "./icons";
+import { inkNode, inkPath, svg } from "./ink";
+import { byGroup, CARD_W, count, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, isFree, matches, membersOf, newId, newStroke, nextColor, NOTE_COLORS, titleOf, wordsOf, type Box, type Group, type Ink, type Item } from "./model";
+import { setting, settings } from "./settings";
+import { bindText, itemById, type Point, type Selected, type Ui } from "./ui";
+
+const MIN_SCALE = 0.1;
+const MAX_SCALE = 4;
+/** Painel (300) mais a margem dele; ver .panel em styles.css. */
+const PANEL_W = 312;
+const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+
+interface Gesture { move(p: Point, e: PointerEvent): void; end(moved: boolean): void }
+interface Shown { node: HTMLElement; sign: string }
+
+export class Board {
+  readonly root = el("div", "board");
+  private world = el("div", "world");
+  private frame = el("div", "frame");
+  private guides = el("div", "guides");
+  private bar = el("div", "actions-bar glass");
+  private shown = new Map<string, Shown>();
+  private pointers = new Map<number, Point>();
+  private gesture: Gesture | null = null;
+  private start: Point = { x: 0, y: 0 };
+  private moved = false;
+  private pinch: { dist: number; mid: Point } | null = null;
+  private space = false;
+  /** Grupo recém-criado, que pede o nome uma vez. */
+  private naming = "";
+  private lastTap = { id: "", at: 0 };
+  /** No primeiro desenho de um quadro nada aparece com animação. */
+  private fresh = "";
+  onView: () => void = () => {};
+
+  constructor(private ui: Ui) {
+    for (const h of ["nw", "ne", "sw", "se", "turn"]) {
+      const k = el("span", `knob ${h}`);
+      k.dataset.knob = h;
+      k.title = h === "turn" ? "Girar" : "Mudar o tamanho";
+      this.frame.append(k);
+    }
+    this.bar.setAttribute("role", "toolbar");
+    this.bar.setAttribute("aria-label", "Ações do item");
+    this.root.append(this.world, this.bar);
+    this.root.addEventListener("pointerdown", (e) => this.down(e));
+    this.root.addEventListener("pointermove", (e) => this.move(e));
+    for (const t of ["pointerup", "pointercancel"] as const) this.root.addEventListener(t, (e) => this.up(e));
+    this.root.addEventListener("contextmenu", (e) => {
+      if ((e.target as Element).closest("textarea, input")) return;
+      e.preventDefault();
+      this.cancel();
+      if (ui.tool === "draw") return;
+      const node = (e.target as Element).closest<HTMLElement>("[data-kind=item]");
+      const item = itemById(ui, node?.dataset.id) ?? null;
+      if (item) ui.select("item", item.id);
+      ui.menu({ x: e.clientX, y: e.clientY }, item);
+    });
+    // O clique que termina um arrasto não abre o vídeo.
+    this.root.addEventListener("click", (e) => {
+      if (this.moved) { e.stopPropagation(); e.preventDefault(); this.moved = false; return; }
+      const link = (e.target as Element).closest<HTMLElement>("[data-href]");
+      if (link && (e.ctrlKey || e.metaKey)) { e.stopPropagation(); ui.open(link.dataset.href!); }
+    }, true);
+    this.root.addEventListener("wheel", (e) => {
+      if ((e.target as Element).closest("textarea, .editor")) return;
+      e.preventDefault();
+      if (e.shiftKey) return this.pan(-(e.deltaY || e.deltaX), 0);
+      this.zoomBy(Math.exp(-e.deltaY * (e.deltaMode ? 0.03 : 0.0015)), this.local(e));
+    }, { passive: false });
+    window.addEventListener("keydown", (e) => {
+      if (e.code !== "Space" || (e.target as Element).closest?.("input, textarea, button, select")) return;
+      e.preventDefault();
+      this.space = true;
+      this.root.classList.add("panning");
+    });
+    const release = () => { this.space = false; this.root.classList.remove("panning"); };
+    window.addEventListener("keyup", (e) => e.code === "Space" && release());
+    window.addEventListener("blur", release);
+  }
+
+  private local(e: { clientX: number; clientY: number }): Point {
+    const r = this.root.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  private toWorld(p: Point): Point {
+    const { view } = this.ui.store.doc;
+    return { x: (p.x - view.x) / view.scale, y: (p.y - view.y) / view.scale };
+  }
+  worldAt = (e: { clientX: number; clientY: number }) => this.toWorld(this.local(e));
+  /** Onde um ponto do quadro está na tela, relativo à área do quadro. */
+  toScreen(p: Point): Point {
+    const { view } = this.ui.store.doc;
+    return { x: p.x * view.scale + view.x, y: p.y * view.scale + view.y };
+  }
+
+  /** Largura do quadro que o painel flutuante não cobre. */
+  get room() { return this.root.clientWidth - (settings.panel && !this.ui.compact ? PANEL_W : 0); }
+
+  /** Um espaço livre dentro da parte visível; sem nenhum, o primeiro livre a partir dela. */
+  visibleSpot(w: number, h: number): Point {
+    const { doc } = this.ui.store;
+    const a = this.toWorld({ x: 76, y: 88 }), b = this.toWorld({ x: this.room - 16, y: this.root.clientHeight - 80 });
+    for (let y = a.y; y + h <= b.y; y += 24) for (let x = a.x; x + w <= b.x; x += 24) if (isFree(doc, { x, y, w, h }, this.ui.height)) return { x: Math.round(x), y: Math.round(y) };
+    const s = freeSpot(doc, w, h, a, this.ui.height);
+    return { x: Math.round(s.x), y: Math.round(s.y) };
+  }
+
+  // ---- vista ----
+
+  private applyView(smooth = false) {
+    const { x, y, scale } = this.ui.store.doc.view;
+    this.world.classList.toggle("gliding", smooth && !still());
+    this.world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    this.world.style.setProperty("--k", String(1 / scale));
+    this.drawGrid();
+    if (smooth && !still()) {
+      this.bar.classList.add("away");
+      setTimeout(() => { this.world.classList.remove("gliding"); this.bar.classList.remove("away"); this.placeBar(); }, 260);
+    } else this.placeBar();
+    this.onView();
+  }
+
+  drawGrid() {
+    const { view } = this.ui.store.doc, { grid, gridSize } = settings;
+    let step = gridSize * view.scale;
+    while (step < 9) step *= 2; // muito afastado: um ponto a cada dois, para não virar borrão
+    const s = this.root.style;
+    s.backgroundImage = grid === "none" ? "none"
+      : grid === "dots" ? "radial-gradient(#d0d0d6 1px, transparent 1.2px)"
+      : "linear-gradient(to right, rgb(0 0 0 / 6%) 1px, transparent 1px), linear-gradient(to bottom, rgb(0 0 0 / 6%) 1px, transparent 1px)";
+    s.backgroundSize = `${step}px ${step}px`;
+    s.backgroundPosition = `${view.x}px ${view.y}px`;
+  }
+
+  private pan(dx: number, dy: number) {
+    this.ui.store.live(({ view }) => { view.x += dx; view.y += dy; });
+    this.applyView();
+  }
+  zoomBy(factor: number, at?: Point) {
+    const c = at ?? { x: this.room / 2, y: this.root.clientHeight / 2 };
+    this.ui.store.live(({ view }) => {
+      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor));
+      view.x = c.x - ((c.x - view.x) / view.scale) * scale;
+      view.y = c.y - ((c.y - view.y) / view.scale) * scale;
+      view.scale = scale;
+    });
+    this.applyView(!at);
+  }
+  resetZoom = () => this.zoomBy(1 / this.ui.store.doc.view.scale);
+
+  private boxOf(o: Item): Box {
+    // Sem quebra de linha, a largura é a do texto na tela.
+    const node = o.type === "text" && !o.wrap ? this.shown.get(o.id)?.node : null;
+    return { x: o.x, y: o.y, w: node?.offsetWidth || o.w, h: this.ui.height(o, o.w) };
+  }
+
+  /** Mostra o quadro inteiro. */
+  fit = () => {
+    const { doc } = this.ui.store;
+    const all: Box[] = [...doc.groups, ...doc.items.filter((o) => o.placed).map((o) => this.boxOf(o))];
+    if (!all.length) return;
+    const x = Math.min(...all.map((b) => b.x)), y = Math.min(...all.map((b) => b.y));
+    const w = Math.max(...all.map((b) => b.x + b.w)) - x, h = Math.max(...all.map((b) => b.y + b.h)) - y;
+    const left = this.ui.compact ? 16 : 72, top = 86;
+    const scale = Math.min(1, Math.max(MIN_SCALE, Math.min((this.room - left - 24) / w, (this.root.clientHeight - top - (this.ui.compact ? 90 : 64)) / h)));
+    this.ui.store.live((d) => (d.view = { x: left - x * scale, y: top - y * scale, scale }));
+    this.applyView(true);
+  };
+
+  /** Leva a vista até um item que está fora dela. */
+  reveal(o: Item) {
+    const b = this.boxOf(o), a = this.toScreen(b), z = this.toScreen({ x: b.x + b.w, y: b.y + b.h });
+    if (z.x > 80 && z.y > 90 && a.x < this.room - 40 && a.y < this.root.clientHeight - 40) return;
+    this.ui.store.live(({ view }) => { view.x += this.room / 2 - (a.x + z.x) / 2; view.y += this.root.clientHeight / 2 - (a.y + z.y) / 2; });
+    this.applyView(true);
+  }
+
+  // ---- desenho da tela: só muda o que mudou ----
+
+  render() {
+    const { ui } = this, { doc, id: board } = ui.store;
+    const first = this.fresh !== board;
+    if (first) { this.shown.forEach((s) => s.node.remove()); this.shown.clear(); this.fresh = board; }
+    this.applyView();
+    this.root.dataset.tool = ui.tool;
+    this.root.classList.toggle("auto", !!doc.auto);
+
+    const members = byGroup(doc), order: HTMLElement[] = [], used = new Set<string>();
+    const put = (id: string, sign: string, make: () => HTMLElement, place: (n: HTMLElement) => void) => {
+      const old = this.shown.get(id);
+      const was = old && { x: parseFloat(old.node.style.left), y: parseFloat(old.node.style.top) };
+      const node = old?.sign === sign ? old.node : make();
+      if (old && old.node !== node) old.node.replaceWith(node);
+      place(node);
+      this.shown.set(id, { node, sign });
+      used.add(id);
+      order.push(node);
+      if (first || still()) return;
+      const now = { x: parseFloat(node.style.left), y: parseFloat(node.style.top) };
+      if (!old) node.animate([{ opacity: 0, scale: "0.94" }, { opacity: 1, scale: "1" }], { duration: 240, easing: EASE });
+      else if (was && (was.x !== now.x || was.y !== now.y)) node.animate([{ translate: `${was.x - now.x}px ${was.y - now.y}px` }, { translate: "0 0" }], { duration: 340, easing: EASE });
+    };
+
+    for (const g of doc.groups) {
+      const n = members.get(g.id)!.length;
+      const hinted = [...ui.hints].filter(([, to]) => to.id === g.id).map(([i]) => itemById(ui, i)!).filter(Boolean);
+      const slot = hinted.length ? this.slotOf(g, members.get(g.id)!) : null;
+      put(g.id, JSON.stringify([g.name, g.color, n, hinted.map(titleOf), slot]), () => this.group(g, n, hinted, slot), (node) => Object.assign(node.style, { left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px`, height: `${g.h}px` }));
+    }
+    for (const o of doc.items) {
+      if (!o.placed) continue;
+      put(o.id, signature(ui, o), () => this.wrap("item", o.id, "item", card(ui, o)), (node) => {
+        const w = o.type === "text" && !o.wrap ? "max-content" : `${o.w}px`;
+        Object.assign(node.style, { left: `${o.x}px`, top: `${o.y}px`, width: w, rotate: o.rot ? `${o.rot}deg` : "" });
+        node.classList.toggle("dim", !!ui.query && !matches(ui.query, wordsOf(o)));
+      });
+    }
+    for (const [id, s] of this.shown) if (!used.has(id)) { s.node.remove(); this.shown.delete(id); }
+    order.push(this.guides, this.frame);
+    order.forEach((node, i) => { if (this.world.children[i] !== node) this.world.insertBefore(node, this.world.children[i] ?? null); });
+    while (this.world.children.length > order.length) this.world.lastChild!.remove();
+
+    if (!used.size && !ui.query) this.world.append(el("div", "empty", el("h2", "", "Seu quadro está vazio"), el("p", "", "Cole um link, um texto ou uma imagem com Ctrl+V. Dois cliques criam uma nota.")));
+    this.renderBar();
+    if (ui.editing) this.world.querySelector<HTMLTextAreaElement>(".note textarea")?.focus({ preventScroll: true });
+  }
+
+  private wrap(kind: Selected["kind"], id: string, cls: string, ...children: Node[]) {
+    const node = el("div", cls, ...children);
+    node.dataset.kind = kind;
+    node.dataset.id = id;
+    return node;
+  }
+
+  /** Lugar livre no grupo para a sugestão, relativo a ele. Nulo quando está cheio. */
+  private slotOf(g: Group, items: Item[]): Box | null {
+    const cols = Math.max(1, Math.round((g.w + 20) / (CARD_W + 20))), w = Math.floor((g.w - 34 - 14 * (cols - 1)) / cols);
+    const taken = items.filter((o) => o.type !== "stroke").map((o) => this.boxOf(o));
+    for (let y = GROUP_HEAD; y + 120 <= g.h - 17; y += 10) for (let c = 0; c < cols; c++) {
+      const x = 17 + c * (w + 14), hits = (h: number) => taken.some((t) => t.x < g.x + x + w && t.x + t.w > g.x + x && t.y < g.y + y + h + 8 && t.y + t.h + 8 > g.y + y);
+      let h = Math.min(188, g.h - 17 - y);
+      while (h >= 120 && hits(h)) h -= 10;
+      if (h >= 120) return { x, y, w, h };
+    }
+    return null;
+  }
+
+  private group(g: Group, n: number, hinted: Item[], slot: Box | null) {
+    const [bg, fg] = groupColor(g), first = hinted[0];
+    const head = el("header", "", el("h3", "", g.name || "Sem nome"), el("small", "", count(n)));
+    const node = this.wrap("group", g.id, "group", head);
+    Object.assign(node.style, { background: bg, color: fg });
+    node.style.setProperty("--ink", fg);
+    if (!first) return node;
+    const accept = () => this.ui.place(itemById(this.ui, first.id)!, g.id);
+    if (slot) {
+      const box = el("div", "slot", el("p", "", icon("spark"), el("span", "", `“${titleOf(first)}” parece ser daqui`)), button("Pôr aqui", accept));
+      Object.assign(box.style, { left: `${slot.x}px`, top: `${slot.y}px`, width: `${slot.w}px`, height: `${slot.h}px` });
+      node.append(box);
+    } else {
+      const b = button("", accept, "hint");
+      b.title = `“${titleOf(first)}” parece ser daqui`;
+      b.append(icon("spark"), "Pôr aqui");
+      head.insertBefore(b, head.lastChild);
+    }
+    return node;
+  }
+
+  // ---- seleção ----
+
+  /** Barra flutuante e moldura do que está selecionado. */
+  private renderBar() {
+    const { ui } = this, { doc } = ui.store, s = ui.selected;
+    this.bar.replaceChildren();
+    const g = s?.kind === "group" ? doc.groups.find((o) => o.id === s.id) : undefined;
+    const o = s?.kind === "item" ? itemById(ui, s.id) : undefined;
+    const swatches = (colors: [string, string][], current: string, set: (name: string) => void) =>
+      el("div", "swatches", ...colors.map(([name, css]) => {
+        const b = button("", () => set(name), "swatch" + (name === current ? " active" : ""));
+        b.style.background = css;
+        b.title = name[0].toUpperCase() + name.slice(1);
+        b.setAttribute("aria-label", `Cor ${name}`);
+        return b;
+      }));
+    const change = (fn: (o: Item) => void) => ui.store.change((d) => { const now = d.items.find((i) => i.id === o!.id); if (now) fn(now); });
+    if (g) {
+      const name = el("input");
+      name.value = g.name;
+      name.placeholder = "Nome do grupo";
+      name.setAttribute("aria-label", "Nome do grupo");
+      name.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") { e.stopPropagation(); name.blur(); } });
+      bindText(ui, name, (text) => { const now = ui.store.doc.groups.find((x) => x.id === g.id); if (now) now.name = text; });
+      this.bar.append(name, swatches(Object.entries(GROUP_COLORS).map(([k, v]) => [k, v[1]]), g.color, (color) => ui.store.change((d) => d.groups.forEach((x) => { if (x.id === g.id) x.color = color; }))),
+        iconButton("trash", "Apagar o grupo (os itens ficam)", () => ui.remove("group", g.id), "danger"));
+      if (this.naming === g.id) requestAnimationFrame(() => { name.focus(); name.select(); });
+      this.naming = "";
+    } else if (o?.placed && ui.editing !== o.id) {
+      const b = (...nodes: (Node | false)[]) => this.bar.append(...nodes.filter((n): n is Node => !!n));
+      if (o.type === "note") b(swatches(Object.entries(NOTE_COLORS), o.color, (color) => change((n) => { if (n.type === "note") n.color = color; })), iconButton("edit", "Editar (duplo clique)", () => { ui.editing = o.id; ui.refresh(); }));
+      if (o.type === "text") b(iconButton("edit", "Editar (duplo clique)", () => ui.editText(o)));
+      if (!ui.compact && (o.type === "video" || o.type === "page" || o.type === "image")) b(iconButton("note", "Por que guardei isto?", () => { ui.detail = o.id; setting({ panel: true }); ui.refresh(); }));
+      if (o.type === "image") {
+        b(iconButton("crop", "Recortar (duplo clique)", () => ui.cropImage(o.id)));
+        if (o.animated) b(iconButton(o.paused || !settings.gifs ? "play" : "pause", o.paused || !settings.gifs ? "Tocar GIF" : "Pausar GIF", () => ui.toggleGif(o.id)));
+      }
+      b(iconButton("copy", "Copiar (Ctrl+C)", () => ui.copy(o)), iconButton("front", "Trazer para frente (Ctrl+Shift+↑)", () => ui.stack(o, true)),
+        iconButton("behind", "Enviar para trás (Ctrl+Shift+↓)", () => ui.stack(o, false)), iconButton("trash", "Apagar (Delete)", () => ui.remove("item", o.id), "danger"));
+    }
+    this.bar.hidden = !this.bar.childElementCount;
+    this.frame.dataset.kind = g ? "group" : o?.type === "stroke" ? "stroke" : "item";
+    this.placeBar();
+  }
+
+  private selectedBox(): (Box & { rot: number }) | null {
+    const { selected: s, store } = this.ui;
+    if (!s) return null;
+    if (s.kind === "group") { const g = store.doc.groups.find((o) => o.id === s.id); return g ? { x: g.x, y: g.y, w: g.w, h: g.h, rot: 0 } : null; }
+    const o = itemById(this.ui, s.id), node = this.shown.get(s.id)?.node;
+    return o?.placed ? { x: o.x, y: o.y, w: node?.offsetWidth || o.w, h: node?.offsetHeight || this.ui.height(o, o.w), rot: o.rot ?? 0 } : null;
+  }
+
+  private placeBar() {
+    const b = this.selectedBox();
+    this.frame.hidden = !b || this.ui.tool === "draw";
+    if (!b) return;
+    Object.assign(this.frame.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px`, rotate: `${b.rot}deg` });
+    if (this.bar.hidden) return;
+    // Caixa na tela, já contando o giro.
+    const { scale } = this.ui.store.doc.view, a = (b.rot * Math.PI) / 180;
+    const h = (Math.abs(b.w * Math.sin(a)) + Math.abs(b.h * Math.cos(a))) * scale;
+    const c = this.toScreen({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+    const mine = { w: this.bar.offsetWidth, h: this.bar.offsetHeight }, over = c.y - h / 2 - mine.h - 14;
+    const low = this.root.clientHeight - mine.h - (this.ui.compact ? 74 : 64), min = this.ui.compact ? 8 : 80;
+    const y = over >= min ? over : Math.min(low, Math.max(min, c.y + h / 2 + (this.frame.dataset.kind === "group" ? 14 : 44)));
+    this.bar.style.left = `${Math.round(Math.max(8, Math.min(this.room - mine.w - 8, c.x - mine.w / 2)))}px`;
+    this.bar.style.top = `${Math.round(y)}px`;
+  }
+
+  // ---- gestos ----
+
+  private down(e: PointerEvent) {
+    const target = e.target as Element;
+    if (target.closest(".actions-bar, textarea, .editor, .slot button, .hint")) return;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+    this.pointers.set(e.pointerId, this.local(e));
+    if (this.pointers.size === 2) {
+      // Segundo dedo: cancela o gesto e vira pinça.
+      this.gesture?.end(false);
+      this.gesture = null;
+      const [a, b] = [...this.pointers.values()];
+      this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+      this.moved = true;
+      return;
+    }
+    if (this.pointers.size > 2 || (e.button !== 0 && e.button !== 1)) return;
+    this.start = this.local(e);
+    this.moved = false;
+    this.gesture = this.begin(e, target);
+  }
+
+  /** O menu abriu no meio do toque: o gesto não vale mais. */
+  private cancel() {
+    this.gesture = null;
+    this.pointers.clear();
+    this.pinch = null;
+    this.guides.replaceChildren();
+  }
+
+  private begin(e: PointerEvent, target: Element): Gesture {
+    const { ui } = this, at = this.toWorld(this.start);
+    if (e.button === 1 || this.space) return this.panning();
+    if (ui.tool === "draw") return this.drawing(at, e);
+    if (ui.tool === "group") return this.grouping(at);
+    const knob = target.closest<HTMLElement>("[data-knob]")?.dataset.knob;
+    if (knob) return knob === "turn" ? this.turning() : this.resizing(knob);
+    const node = target.closest<HTMLElement>("[data-id]"), id = node?.dataset.id ?? "";
+    if (ui.tool === "text") {
+      const item = itemById(ui, id);
+      return item?.type === "text" ? this.dragging("item", id, () => ui.editText(item)) : { move() {}, end: (moved) => { if (!moved) ui.editText(null, at); } };
+    }
+    // O fundo do grupo se comporta como quadro vazio; só o cabeçalho pega o grupo.
+    if (!node || (node.dataset.kind === "group" && !target.closest("header"))) return this.panning(at);
+    return this.dragging(node.dataset.kind as Selected["kind"], id);
+  }
+
+  private panning(clears?: Point): Gesture {
+    let last = this.start;
+    return {
+      move: (p) => { this.pan(p.x - last.x, p.y - last.y); last = p; },
+      end: (moved) => {
+        if (moved || !clears) return;
+        if (this.twice("")) this.newNote(clears);
+        else this.ui.deselect();
+      },
+    };
+  }
+  /** Dois cliques no vazio: nota ali mesmo. */
+  newNote: (at: Point) => void = () => {};
+
+  private twice(id: string) {
+    const now = Date.now(), yes = this.lastTap.id === id && now - this.lastTap.at < 400;
+    this.lastTap = { id, at: yes ? 0 : now };
+    return yes;
+  }
+
+  private dragging(kind: Selected["kind"], id: string, tap?: () => void): Gesture {
+    const { ui } = this, { doc } = ui.store, before = ui.store.mark();
+    const own = kind === "group" ? doc.groups.find((g) => g.id === id) : itemById(ui, id);
+    if (!own) return this.panning();
+    const items: (Item | Group)[] = kind === "group" ? [own, ...membersOf(doc, own as Group)] : [own];
+    const from = items.map((o) => ({ x: o.x, y: o.y })), nodes = items.map((o) => this.shown.get(o.id)?.node);
+    const box = kind === "group" ? { ...(own as Group) } : this.boxOf(own as Item);
+    const lines = this.snapLines(new Set(items.map((o) => o.id)), kind === "group");
+    let over: HTMLElement | undefined;
+    const lift = () => nodes.forEach((n) => n?.classList.add("dragging"));
+    const settle = () => { nodes.forEach((n) => n?.classList.remove("dragging")); over?.classList.remove("over"); this.guides.replaceChildren(); };
+    return {
+      move: (p, e) => {
+        lift();
+        let dx = (p.x - this.start.x) / doc.view.scale, dy = (p.y - this.start.y) / doc.view.scale;
+        if (settings.snap && !e.altKey && !(own as Item).rot && !doc.auto) {
+          const s = this.snap({ ...box, x: from[0].x + dx, y: from[0].y + dy }, lines);
+          dx += s.x;
+          dy += s.y;
+        }
+        items.forEach((o, i) => {
+          o.x = Math.round(from[i].x + dx);
+          o.y = Math.round(from[i].y + dy);
+          Object.assign(nodes[i]?.style ?? {}, { left: `${o.x}px`, top: `${o.y}px` });
+        });
+        if (kind === "item") {
+          const g = groupOf(doc, own as Item), node = g ? this.shown.get(g.id)?.node : undefined;
+          if (node !== over) { over?.classList.remove("over"); node?.classList.add("over"); over = node; }
+        }
+        this.placeBar();
+      },
+      end: (moved) => {
+        settle();
+        if (moved) {
+          // O que foi movido fica por cima.
+          if (kind === "item") doc.items.push(...doc.items.splice(doc.items.indexOf(own as Item), 1));
+          else doc.groups.push(...doc.groups.splice(doc.groups.indexOf(own as Group), 1));
+          ui.store.commit(before);
+          return;
+        }
+        if (tap) return tap();
+        if (kind === "item" && this.twice(id)) return this.openItem(own as Item);
+        ui.select(kind, id);
+      },
+    };
+  }
+
+  /** Duplo clique: a ação principal de cada tipo. */
+  private openItem(o: Item) {
+    const { ui } = this;
+    if (o.type === "note") { ui.selected = { kind: "item", id: o.id }; ui.editing = o.id; ui.refresh(); }
+    else if (o.type === "text") ui.editText(o);
+    else if (o.type === "image") ui.cropImage(o.id);
+    else if (o.type === "page") ui.open(o.url);
+    else if (o.type === "video") ui.watch(o);
+    else ui.select("item", o.id);
+  }
+
+  // ---- ímã ----
+
+  private snapLines(skip: Set<string>, groups: boolean): Box[] {
+    const { doc } = this.ui.store, a = this.toWorld({ x: 0, y: 0 }), b = this.toWorld({ x: this.root.clientWidth, y: this.root.clientHeight });
+    return [...(groups ? doc.groups : []), ...doc.items.filter((o) => o.placed && o.type !== "stroke" && !o.rot)].filter((o) => !skip.has(o.id))
+      .map((o) => ("color" in o && "h" in o ? (o as Group) : this.boxOf(o as Item))).filter((o) => o.x < b.x && o.x + o.w > a.x && o.y < b.y && o.y + o.h > a.y);
+  }
+
+  /** Quanto falta para alinhar bordas ou centros com um vizinho. Desenha as guias. */
+  private snap(b: Box, others: Box[]): Point {
+    const reach = 6 / this.ui.store.doc.view.scale, out = { x: 0, y: 0 };
+    const found: HTMLElement[] = [];
+    for (const [axis, size, cross, span] of [["x", "w", "y", "h"], ["y", "h", "x", "w"]] as const) {
+      let best = { d: reach, at: 0, o: null as Box | null };
+      for (const o of others) for (const mine of [0, 0.5, 1]) for (const theirs of mine === 0.5 ? [0.5] : [0, 1]) {
+        const at = o[axis] + o[size] * theirs, d = at - (b[axis] + b[size] * mine);
+        if (Math.abs(d) < Math.abs(best.d)) best = { d, at, o };
+      }
+      if (!best.o) continue;
+      out[axis] = best.d;
+      const from = Math.min(b[cross], best.o[cross]) - 12, to = Math.max(b[cross] + b[span], best.o[cross] + best.o[span]) + 12;
+      const line = el("i", axis);
+      Object.assign(line.style, axis === "x" ? { left: `${best.at}px`, top: `${from}px`, height: `${to - from}px` } : { top: `${best.at}px`, left: `${from}px`, width: `${to - from}px` });
+      found.push(line);
+    }
+    this.guides.replaceChildren(...found);
+    return out;
+  }
+
+  // ---- moldura ----
+
+  private resizing(knob: string): Gesture {
+    const { ui } = this, { store } = ui, before = store.mark(), s = ui.selected!, box = this.selectedBox()!;
+    const node = this.shown.get(s.id)?.node, left = knob.includes("w"), top = knob.includes("n");
+    const rad = (box.rot * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+    // O canto oposto fica parado, mesmo com o item girado.
+    const corner = (w: number, h: number, c: Point) => { const px = left ? w / 2 : -w / 2, py = top ? h / 2 : -h / 2; return { x: c.x + px * cos - py * sin, y: c.y + px * sin + py * cos }; };
+    const fixed = corner(box.w, box.h, { x: box.x + box.w / 2, y: box.y + box.h / 2 });
+    return {
+      move: (p) => {
+        const { scale } = store.doc.view, dx = (p.x - this.start.x) / scale, dy = (p.y - this.start.y) / scale;
+        const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos;
+        const g = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined, o = itemById(ui, s.id);
+        if (g) {
+          const w = Math.round(Math.max(200, box.w + (left ? -lx : lx))), h = Math.round(Math.max(110, box.h + (top ? -ly : ly)));
+          Object.assign(g, { w, h, x: Math.round(left ? box.x + box.w - w : box.x), y: Math.round(top ? box.y + box.h - h : box.y) });
+          Object.assign(node?.style ?? {}, { left: `${g.x}px`, top: `${g.y}px`, width: `${w}px`, height: `${h}px` });
+        } else if (o) {
+          if (o.type === "text" && !o.wrap) o.wrap = true; // puxar a borda volta a quebrar linhas
+          o.w = Math.round(Math.min(1600, Math.max(o.type === "stroke" ? 16 : 110, box.w + (left ? -lx : lx))));
+          if (node) node.style.width = `${o.w}px`;
+          node?.querySelector(".md")?.classList.remove("nowrap");
+          const h = node?.offsetHeight ?? ui.height(o, o.w), now = corner(o.w, h, { x: 0, y: 0 });
+          o.x = Math.round(fixed.x - now.x - o.w / 2);
+          o.y = Math.round(fixed.y - now.y - h / 2);
+          Object.assign(node?.style ?? {}, { left: `${o.x}px`, top: `${o.y}px` });
+        }
+        this.placeBar();
+      },
+      end: () => store.commit(before),
+    };
+  }
+
+  private turning(): Gesture {
+    const { ui } = this, before = ui.store.mark(), box = this.selectedBox()!, o = itemById(ui, ui.selected!.id)!;
+    const c = this.toScreen({ x: box.x + box.w / 2, y: box.y + box.h / 2 }), node = this.shown.get(o.id)?.node;
+    return {
+      move: (p, e) => {
+        let deg = (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI - 90; // a alça fica embaixo
+        const near = Math.round(deg / 45) * 45;
+        if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+        else if (Math.abs(deg - near) < 4) deg = near;
+        o.rot = ((Math.round(deg) % 360) + 360) % 360;
+        if (!o.rot) delete o.rot;
+        if (node) node.style.rotate = `${o.rot ?? 0}deg`;
+        this.placeBar();
+      },
+      end: () => ui.store.commit(before),
+    };
+  }
+
+  // ---- criar ----
+
+  private grouping(at: Point): Gesture {
+    const ghost = el("div", "group ghost");
+    let box = { x: at.x, y: at.y, w: 0, h: 0 };
+    this.world.append(ghost);
+    return {
+      move: (p) => {
+        const q = this.toWorld(p);
+        box = { x: Math.min(at.x, q.x), y: Math.min(at.y, q.y), w: Math.abs(q.x - at.x), h: Math.abs(q.y - at.y) };
+        Object.assign(ghost.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
+      },
+      end: (moved) => {
+        ghost.remove();
+        // Um clique sem arrastar cria um grupo de tamanho padrão.
+        const size = moved && box.w > 60 && box.h > 60 ? { w: Math.max(200, box.w), h: Math.max(110, box.h) } : { w: GROUP_W, h: 277 };
+        this.addGroup({ x: box.x, y: box.y, ...size });
+      },
+    };
+  }
+  addGroup(box: Box) {
+    const { ui } = this;
+    const g: Group = { id: newId(), name: "", color: nextColor(ui.store.doc), x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.w), h: Math.round(box.h) };
+    ui.tool = "select";
+    ui.selected = { kind: "group", id: g.id };
+    this.naming = g.id;
+    ui.store.change((d) => d.groups.push(g));
+  }
+
+  private drawing(at: Point, e: PointerEvent): Gesture {
+    const { ui } = this, pressure = (ev: PointerEvent) => (ev.pointerType === "pen" ? ev.pressure || 0.5 : 0.5);
+    const ink: Ink = { points: [[at.x, at.y, pressure(e)]], color: settings.ink, size: settings.size, brush: settings.brush };
+    const layer = svg("ink live"), path = inkNode(ink);
+    layer.append(path);
+    this.world.append(layer);
+    return {
+      move: (p, ev) => {
+        for (const c of ev.getCoalescedEvents?.() ?? []) { const q = this.worldAt(c); ink.points.push([+q.x.toFixed(1), +q.y.toFixed(1), +pressure(c).toFixed(2)]); }
+        const q = this.toWorld(p), last = ink.points[ink.points.length - 1];
+        if (last[0] !== +q.x.toFixed(1) || last[1] !== +q.y.toFixed(1)) ink.points.push([+q.x.toFixed(1), +q.y.toFixed(1), +pressure(ev).toFixed(2)]);
+        path.setAttribute("d", inkPath(ink));
+      },
+      end: (moved) => {
+        layer.remove();
+        if (moved) ui.store.change((d) => d.items.push(newStroke([ink])));
+      },
+    };
+  }
+
+  private move(e: PointerEvent) {
+    if (!this.pointers.has(e.pointerId)) return;
+    const p = this.local(e);
+    this.pointers.set(e.pointerId, p);
+    if (this.pinch && this.pointers.size >= 2) {
+      const [a, b] = [...this.pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y), mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      this.pan(mid.x - this.pinch.mid.x, mid.y - this.pinch.mid.y);
+      if (this.pinch.dist > 0) this.zoomBy(dist / this.pinch.dist, mid);
+      this.pinch = { dist, mid };
+      return;
+    }
+    if (!this.gesture) return;
+    if (!this.moved) {
+      if (Math.hypot(p.x - this.start.x, p.y - this.start.y) < (this.ui.tool === "draw" ? 1 : e.pointerType === "mouse" ? 4 : 9)) return;
+      this.moved = true;
+      this.root.setPointerCapture(e.pointerId);
+    }
+    this.gesture.move(p, e);
+  }
+
+  private up(e: PointerEvent) {
+    if (!this.pointers.delete(e.pointerId)) return;
+    if (this.pointers.size < 2) this.pinch = null;
+    const g = this.gesture;
+    this.gesture = null;
+    g?.end(this.moved);
+    if (e.type === "pointercancel") { this.moved = false; return; }
+    // O clique vem logo depois; passado ele, o próximo clique volta a valer.
+    setTimeout(() => (this.moved = false), 50);
+  }
+}

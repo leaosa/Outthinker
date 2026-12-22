@@ -1,0 +1,127 @@
+/** Editor dos cartões de texto: escreve em Markdown de um lado e vê como fica do outro. */
+import { textBody } from "./card";
+import { button, el } from "./dom";
+import { newText, type Text } from "./model";
+import { settings } from "./settings";
+import { itemById, type Point, type Ui } from "./ui";
+
+/** Põe marcas em volta da seleção, ou no começo de cada linha. */
+const FORMATS: { label: string; tip: string; cls?: string; key?: string; wrap?: [string, string]; line?: string }[] = [
+  { label: "T", tip: "Título", cls: "bold", line: "# " },
+  { label: "N", tip: "Negrito (Ctrl+B)", cls: "bold", key: "b", wrap: ["**", "**"] },
+  { label: "I", tip: "Itálico (Ctrl+I)", cls: "italic", key: "i", wrap: ["*", "*"] },
+  { label: "R", tip: "Riscado", cls: "strike", wrap: ["~~", "~~"] },
+  { label: "</>", tip: "Código", wrap: ["`", "`"] },
+  { label: "Link", tip: "Link (Ctrl+K)", key: "k", wrap: ["[", "](https://)"] },
+  { label: "•", tip: "Lista", line: "- " },
+  { label: "☑", tip: "Tarefas", line: "- [ ] " },
+  { label: "❝", tip: "Citação", line: "> " },
+];
+
+export class TextEditor {
+  readonly root = el("section", "editor");
+  private area = el("textarea");
+  private view = el("div", "editor-view");
+  private id = "";
+  private before = "";
+
+  constructor(private ui: Ui) {
+    this.root.hidden = true;
+    this.root.setAttribute("aria-label", "Escrever texto");
+    this.area.setAttribute("aria-label", "Texto em Markdown");
+    this.area.placeholder = "# Título\nEscreva aqui.\n- [ ] uma tarefa";
+    this.area.spellcheck = false;
+    this.view.setAttribute("aria-label", "Como fica");
+    const bar = el("div", "editor-bar", ...FORMATS.map((f) => {
+      const b = button(f.label, () => this.format(f), f.cls);
+      b.title = f.tip;
+      b.setAttribute("aria-label", f.tip);
+      return b;
+    }), button("Pronto", () => this.close(), "primary"));
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", "Formatar");
+    // Clicar na barra não tira o cursor do texto.
+    bar.addEventListener("pointerdown", (e) => e.preventDefault());
+    this.root.append(bar, el("div", "editor-panes", this.area, this.view));
+    this.area.addEventListener("input", () => this.write());
+    this.area.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); this.close(); return; }
+      const f = (e.ctrlKey || e.metaKey) && FORMATS.find((o) => o.key === e.key.toLowerCase());
+      if (f) { e.preventDefault(); this.format(f); }
+      if (e.key === "Enter" && !e.shiftKey) this.continueList(e);
+    });
+  }
+
+  get open() { return !this.root.hidden; }
+  get item(): Text | undefined { const o = itemById(this.ui, this.id); return this.open && o?.type === "text" ? o : undefined; }
+
+  /** `at` é o ponto do quadro onde nasce um texto novo; `where`, o lugar do editor na tela. */
+  show(item: Text | null, at: Point, where: Point) {
+    this.close();
+    this.before = this.ui.store.mark();
+    const o = item ?? newText({ x: Math.round(at.x), y: Math.round(at.y), placed: true, font: settings.font, color: settings.textColor, wrap: settings.wrap });
+    if (!item) this.ui.store.live((d) => d.items.push(o));
+    this.id = o.id;
+    this.root.hidden = false;
+    this.area.value = o.md;
+    this.write();
+    if (!this.ui.compact) Object.assign(this.root.style, { left: `${where.x}px`, top: `${where.y}px` });
+    else this.root.removeAttribute("style");
+    this.area.focus();
+    this.area.setSelectionRange(this.area.value.length, this.area.value.length);
+  }
+
+  /** Redesenha a prévia depois de mudar a letra ou a cor. */
+  refresh() { const o = this.item; if (o) this.view.replaceChildren(textBody(o)); }
+
+  private write() {
+    const o = this.item;
+    if (!o) return;
+    if (o.md !== this.area.value) this.ui.store.live(() => (o.md = this.area.value));
+    this.refresh();
+  }
+
+  close() {
+    if (!this.open) return;
+    const id = this.id, empty = !this.area.value.trim();
+    this.root.hidden = true;
+    this.area.blur();
+    if (empty) this.ui.store.live((d) => (d.items = d.items.filter((o) => o.id !== id)));
+    this.ui.tool = "select";
+    this.ui.selected = empty ? null : { kind: "item", id };
+    this.ui.store.commit(this.before);
+  }
+
+  private replace(from: number, to: number, text: string, sel: [number, number]) {
+    const { area } = this;
+    area.focus();
+    area.setRangeText(text, from, to, "end");
+    area.setSelectionRange(...sel);
+    this.write();
+  }
+
+  private format(f: (typeof FORMATS)[number]) {
+    const { value, selectionStart: a, selectionEnd: b } = this.area;
+    if (f.wrap) {
+      const [open, shut] = f.wrap, mid = value.slice(a, b);
+      if (value.slice(a - open.length, a) === open && value.slice(b, b + shut.length) === shut) return this.replace(a - open.length, b + shut.length, mid, [a - open.length, b - open.length]);
+      return this.replace(a, b, open + mid + shut, [a + open.length, a + open.length + mid.length]);
+    }
+    const from = value.lastIndexOf("\n", a - 1) + 1, end = value.indexOf("\n", b), to = end < 0 ? value.length : end;
+    const mark = f.line!, rows = value.slice(from, to).split("\n"), on = rows.every((r) => r.startsWith(mark));
+    const text = rows.map((r) => (on ? r.slice(mark.length) : mark + r.replace(/^(#{1,6} |> |- \[[ x]\] |- )/, ""))).join("\n");
+    this.replace(from, to, text, [from + text.length, from + text.length]);
+  }
+
+  /** Enter numa lista continua a lista; num item vazio, sai dela. */
+  private continueList(e: KeyboardEvent) {
+    const { value, selectionStart: a, selectionEnd: b } = this.area;
+    if (a !== b) return;
+    const from = value.lastIndexOf("\n", a - 1) + 1, m = value.slice(from, a).match(/^(\s*)(- \[[ xX]\] |[-*+] |> |(\d+)\. )(.*)$/);
+    if (!m) return;
+    e.preventDefault();
+    if (!m[4]) return this.replace(from, a, "", [from, from]);
+    const next = `\n${m[1]}${m[3] ? `${Number(m[3]) + 1}. ` : m[2].replace(/\[.\]/, "[ ]")}`;
+    this.replace(a, b, next, [a + next.length, a + next.length]);
+  }
+}

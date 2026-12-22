@@ -1,0 +1,742 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Board } from "./board";
+import { boards, fromBase64, inApp, isLinux } from "./boards";
+import { readText, readTransfer, type Captured } from "./capture";
+import { measurer, metaOf, mini } from "./card";
+import { openCropper } from "./crop";
+import { button, el, iconButton } from "./dom";
+import { TextEditor } from "./editor";
+import { icon } from "./icons";
+import { decodeDataUrl, isVideoFile, mediaUrl, readMedia, saveMedia } from "./media";
+import { BoardMenu } from "./menu";
+import { boardName, CARD_W, count, freeSpot, groupOf, hostOf, newId, newPage, newPicture, newText, newVideo, placeInGroup, readTakeout, titleOf, wordsOf, type Group, type Item } from "./model";
+import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
+import { ALL_MAX, details, inbox, inboxOf } from "./panel";
+import { Popup, shortcuts, type Entry } from "./popup";
+import { download, getPreview, videoInfo } from "./preview";
+import { GRIDS, setting, settings, type Grid } from "./settings";
+import { Sketch } from "./sketch";
+import { Store } from "./store";
+import { clusters, suggest } from "./suggest";
+import { tidy } from "./tidy";
+import { setupTitlebar } from "./titlebar";
+import { createNote, itemById, type Point, type Tool, type Ui } from "./ui";
+import { checkForUpdate } from "./updates";
+import { grid, newShelf } from "./views";
+import { Watch } from "./watch";
+import { watchUrl, type VideoRef } from "./youtube";
+
+const app = document.querySelector<HTMLElement>("#app")!;
+const stage = el("main", "stage");
+const scroll = el("div", "scroll");
+const side = el("aside", "panel glass");
+const scrim = el("div", "scrim");
+scrim.addEventListener("click", () => ui.deselect());
+const status = el("footer", "status");
+const toast = el("div", "toast");
+toast.setAttribute("role", "status");
+toast.hidden = true;
+
+const store = new Store(() => refresh(), () => renderStatus());
+const narrow = matchMedia("(max-width: 760px)");
+const patch = (id: string, fn: (o: Item) => void) => store.change((d) => { const o = d.items.find((i) => i.id === id); if (o) fn(o); });
+
+const ui: Ui = {
+  store,
+  tool: "select",
+  compact: narrow.matches,
+  free: false,
+  query: "",
+  selected: null,
+  detail: null,
+  editing: null,
+  hints: new Map(),
+  height: () => 0,
+  refresh,
+  select(kind, id) { ui.selected = { kind, id }; if (ui.detail !== id) ui.detail = null; refresh(); },
+  deselect() { if (ui.selected) { ui.selected = null; ui.detail = null; refresh(); } },
+  setTool(tool) { ui.tool = tool; if (tool !== "select") ui.selected = null; refresh(); },
+  addNote() {
+    if (watch.open) return;
+    createNote(ui, spotFor(CARD_W, 90));
+  },
+  editText(item, at) {
+    const o = item?.type === "text" ? item : null;
+    const world = at ?? (o ? { x: o.x, y: o.y } : spotFor(CARD_W, 90)), s = board.toScreen(world);
+    editor.show(o, world, { x: Math.max(80, Math.min(s.x, board.room - 490)), y: Math.max(86, Math.min(s.y, stage.clientHeight - 290)) });
+    refresh();
+  },
+  async cropImage(id) {
+    const o = itemById(ui, id);
+    if (o?.type !== "image") return;
+    const url = await mediaUrl(store.id, o.src);
+    const crop = await openCropper(url, o.crop, isVideoFile(o.src));
+    if (crop) patch(id, (p) => { if (p.type === "image") { if (crop === "reset") delete p.crop; else p.crop = crop; } });
+  },
+  watch: (video, at) => watch.show(video.id, at),
+  open(url) {
+    if (!/^https?:\/\//i.test(url)) return;
+    if (inApp) void invoke("open_url", { url }).catch((e) => say(`Não consegui abrir o link. ${e}`));
+    else window.open(url, "_blank", "noopener");
+  },
+  place(item, groupId) {
+    store.change((d) => {
+      const o = d.items.find((i) => i.id === item.id), g = d.groups.find((i) => i.id === groupId);
+      if (!o) return;
+      if (g) placeInGroup(d, o, g, ui.height);
+      else { o.placed = false; Object.assign(o, spotFor(o.w, ui.height(o, o.w)), { placed: true }); }
+      toFront(d.items, o);
+    });
+    if (!ui.compact) ui.selected = null;
+    if (onBoard()) afterRender = () => { const o = itemById(ui, item.id); if (o) board.reveal(o); };
+  },
+  unplace(item) { patch(item.id, (o) => (o.placed = false)); },
+  remove(kind, id) {
+    if (ui.selected?.id === id) ui.selected = null;
+    store.change((d) => {
+      if (kind === "group") d.groups = d.groups.filter((g) => g.id !== id);
+      else d.items = d.items.filter((o) => o.id !== id);
+    });
+    say("Apagado.", "Desfazer", store.undo);
+  },
+  copy: (item) => void copyItem(item),
+  stack(item, front) {
+    store.change((d) => { const o = d.items.find((i) => i.id === item.id); if (o) { toFront(d.items, o); if (!front) d.items.unshift(d.items.pop()!); } });
+  },
+  toggleGif(id) {
+    if (!settings.gifs) { setting({ gifs: true }); patch(id, (o) => { if (o.type === "image") delete o.paused; }); refresh(); }
+    else patch(id, (o) => { if (o.type === "image") { if (o.paused) delete o.paused; else o.paused = true; } });
+  },
+  toggleAuto() {
+    if (!store.doc.auto) return organize("Tudo em colunas. O que você mover se encaixa de novo.");
+    store.change((d) => { d.auto = false; });
+    say("Agora cada coisa fica onde você soltar.", "Desfazer", store.undo);
+  },
+  placeAll: () => organize(""),
+  want,
+  menu: (at, item) => showMenu(at, item),
+  say,
+};
+ui.height = measurer(ui);
+store.tidy = (doc) => tidy(doc, ui.height);
+let afterRender: (() => void) | null = null;
+/** Chegou um título ou imagem: o cartão mudou de altura e as colunas precisam se ajustar. */
+let resized = false;
+
+const board = new Board(ui);
+board.newNote = (at) => createNote(ui, { x: at.x - 20, y: at.y - 20 });
+const editor = new TextEditor(ui);
+board.root.append(editor.root);
+let relay: string | null = null;
+const watch = new Watch(ui, (yt) => ui.open(watchUrl(yt)), () => relay);
+const popup = new Popup();
+const sketch = new Sketch((o) => { store.change((d) => { Object.assign(o, freeSpot(d, o.w, o.bh, { x: 0, y: 0 }, ui.height)); d.items.push(o); }); say("Desenho guardado no quadro.", "Desfazer", store.undo); });
+const menu = new BoardMenu(ui, () => {
+  Object.assign(ui, { selected: null, detail: null, editing: null, tool: "select" });
+  panelScroll.clear();
+  asked.clear();
+  scroll.scrollTop = 0;
+  clearSearch();
+}, () => renderName(), (f) => void takeFiles([f]));
+
+const onBoard = () => !ui.compact || ui.free;
+const spotFor = (w: number, h: number): Point => (onBoard() ? board.visibleSpot(w, h) : freeSpot(store.doc, w, h, { x: 0, y: 0 }, ui.height));
+const toFront = (items: Item[], o: Item) => items.push(...items.splice(items.indexOf(o), 1));
+
+// ---- organizar ----
+
+/** Leva "Para organizar" para o quadro, junta por assunto e liga as colunas. Um passo só no desfazer. */
+function organize(text: string) {
+  const list = inboxOf(ui).slice(0, ALL_MAX);
+  let made = 0;
+  store.change((d) => {
+    d.auto = true;
+    const left: Item[] = [];
+    for (const o of list) {
+      const g = suggest(d, o);
+      if (g) placeInGroup(d, o, g, ui.height);
+      else left.push(o);
+    }
+    for (const c of clusters(left)) {
+      const names = ["laranja", "roxo", "verde", "rosa", "azul"];
+      const g: Group = { id: newId(), name: c.name, color: names[d.groups.length % names.length], x: 0, y: 1e6 + made++ * 1000, w: 460, h: 140 };
+      d.groups.push(g);
+      for (const o of c.items) placeInGroup(d, o, g, ui.height);
+    }
+    toTop(left.filter((o) => !o.placed));
+  });
+  ui.selected = null;
+  afterRender = board.fit;
+  say(text || `${count(list.length)} no quadro${made ? `, com ${made} ${made === 1 ? "grupo novo" : "grupos novos"}` : ""}.`, "Desfazer", store.undo);
+}
+/** No automático, o que chega sem grupo entra antes de tudo que está solto. */
+const toTop = (list: Item[]) => list.forEach((o, i) => Object.assign(o, { x: i, y: -1e6, placed: true }));
+
+// ---- títulos e prévias, no máximo 4 pedidos por vez ----
+
+/** O que já foi pedido neste quadro. Falso: não deu, tenta de novo quando a internet voltar. */
+const asked = new Map<string, boolean>();
+const queue: (() => Promise<void>)[] = [];
+let busy = 0;
+
+function want(item: Item, fresh = false) {
+  const key = item.type === "video" ? item.yt : item.type === "page" ? item.url : "";
+  if (!key || (!fresh && (item.type === "page" ? item.title || !settings.previews : (item as { title: string }).title)) || (!fresh && asked.has(key))) return;
+  if (!inApp) return;
+  asked.set(key, true);
+  const from = store.id;
+  queue.push(async () => {
+    let fields: Partial<Item> | null = null;
+    if (item.type === "video") fields = await videoInfo(item.yt);
+    else {
+      const p = await getPreview(key);
+      if (p) {
+        const raw = p.image ? decodeDataUrl(p.image) : null;
+        const image = raw ? (await saveMedia(from, raw.bytes, raw.mime).catch(() => null))?.src : undefined;
+        fields = { title: p.title, desc: p.description.slice(0, 400), site: p.site || hostOf(key), ...(image && { image }) };
+      }
+    }
+    if (from !== store.id) return;
+    if (!fields) { asked.set(key, false); if (fresh) say("Não consegui buscar a prévia deste link."); return; }
+    store.live((d) => d.items.forEach((o) => { if ((o.type === "video" && o.yt === key) || (o.type === "page" && o.url === key)) Object.assign(o, fields); }));
+    resized = true;
+    refresh();
+    if (fresh) say("Prévia atualizada.");
+  });
+  pump();
+}
+function pump() {
+  while (busy < 4 && queue.length) {
+    busy++;
+    void queue.shift()!().catch(() => {}).finally(() => { busy--; pump(); });
+  }
+}
+window.addEventListener("online", () => {
+  for (const [key, ok] of asked) if (!ok) asked.delete(key);
+  refresh();
+});
+
+// ---- entrada: colar, soltar, compartilhar ----
+
+/** Guarda o que chegou. Com `at`, vai direto para aquele ponto do quadro; sem, espera em "Para organizar". */
+async function add(c: Captured, at?: Point, shared = false): Promise<boolean> {
+  const fresh: Item[] = [];
+  let seen: Item | undefined, failed = 0;
+  const from = store.id;
+  const addVideo = (v: VideoRef) => {
+    const have = store.doc.items.find((o) => o.type === "video" && o.yt === v.id);
+    if (have) seen = have;
+    else fresh.push(newVideo(v.id, { moments: v.start ? [{ t: v.start, label: "" }] : [] }));
+  };
+  const addPage = (url: string) => {
+    const have = store.doc.items.find((o) => o.type === "page" && o.url === url);
+    if (have) seen = have;
+    else fresh.push(newPage(url));
+  };
+  c.videos.forEach(addVideo);
+  c.urls.forEach(addPage);
+  for (const src of c.images) {
+    try {
+      let bytes: Uint8Array, mime: string;
+      if (typeof src !== "string") [bytes, mime] = [new Uint8Array(await src.arrayBuffer()), src.type];
+      else {
+        const data = src.startsWith("data:") ? src : await download(src);
+        const raw = data && decodeDataUrl(data);
+        if (!raw) { if (/^https?:/i.test(src)) addPage(src); else failed++; continue; }
+        ({ bytes, mime } = raw);
+      }
+      if (bytes.length > 60 * 1024 * 1024) throw new Error("arquivo grande demais");
+      const m = await saveMedia(from, bytes, mime);
+      fresh.push(newPicture(m.src, m.nw, m.nh, { tint: m.tint, ...(m.animated && { animated: true }) }));
+    } catch { failed++; }
+  }
+  if (from !== store.id) return false; // trocou de quadro no meio
+  const bare = c.text.replace(/\bhttps?:\/\/\S+/gi, "").replace(/\[([^\]]*)\]\(\S*\)?/g, "$1").trim();
+  const only = fresh.length === 1 ? fresh[0] : null;
+  if (bare && !(shared && (fresh.length || seen))) {
+    if (only && bare.length <= 80 && "why" in only) only.why = bare;
+    else fresh.push(newText({ md: c.text, wrap: settings.wrap, font: settings.font }));
+  }
+  if (fresh.length) {
+    store.change((d) => {
+      let y = at?.y ?? 0;
+      for (const o of fresh) {
+        if (at) { Object.assign(o, { x: Math.round(at.x), y: Math.round(y), placed: true }); y += ui.height(o, o.w) + 14; }
+        d.items.push(o);
+        if (d.auto && !at) { const g = suggest(d, o); if (g) placeInGroup(d, o, g, ui.height); else toTop([o]); }
+      }
+    });
+  }
+  const last = fresh[0] ?? seen;
+  if (last && at) ui.selected = { kind: "item", id: last.id };
+  else if (last && seen && !fresh.length) {
+    ui.selected = { kind: "item", id: last.id };
+    if (last.placed && onBoard()) afterRender = () => board.reveal(last);
+  }
+  if (fresh.length && !at && !ui.compact) setting({ panel: true });
+  if (fresh.length) say(at || store.doc.auto ? "Guardado no quadro." : fresh.length > 1 ? `${count(fresh.length)} em Para organizar.` : "Guardado em Para organizar.", "Desfazer", store.undo);
+  else if (seen) say("Isto já está guardado neste quadro.");
+  else if (failed) say("Não consegui abrir esta imagem.");
+  refresh();
+  return fresh.length > 0 || !!seen || failed > 0;
+}
+
+function importCsv(text: string) {
+  const rows = readTakeout(text), have = new Set(store.doc.items.map((o) => (o.type === "video" ? o.yt : "")));
+  const fresh = rows.filter((r) => !have.has(r.yt)), skipped = rows.length - fresh.length;
+  if (fresh.length) store.change((d) => d.items.push(...fresh.map((r) => newVideo(r.yt, r.addedAt ? { addedAt: r.addedAt } : {}))));
+  say(!rows.length ? "Não encontrei vídeos neste arquivo. Use o CSV da playlist do Google Takeout." : `${fresh.length} vídeos importados${skipped ? `, ${skipped} já estavam aqui` : ""}.`);
+}
+
+/** Arquivos soltos ou escolhidos: quadros, lista de vídeos ou imagens. */
+async function takeFiles(files: File[], at?: Point): Promise<void> {
+  const boardFile = files.find((f) => /\.(board|json)$/i.test(f.name));
+  if (boardFile) return menu.openFile(boardFile);
+  const csv = files.find((f) => /\.csv$/i.test(f.name));
+  if (csv) return importCsv(await csv.text());
+  const images = files.filter((f) => /^(image|video)\//.test(f.type));
+  if (!images.length) return say("O Outthinker abre imagens, GIFs, arquivos .board e o CSV do Google Takeout.");
+  await add({ text: "", videos: [], urls: [], images, files: [] }, at);
+}
+const picker = el("input");
+Object.assign(picker, { type: "file", accept: "image/*,video/mp4,video/webm", multiple: true, hidden: true });
+picker.addEventListener("change", () => {
+  const files = [...(picker.files ?? [])];
+  picker.value = "";
+  if (files.length) void takeFiles(files, spotFor(CARD_W, 160));
+});
+
+// O Android entrega aqui o texto recebido pelo Compartilhar (ver src-tauri/android/MainActivity.kt).
+declare global { interface Window { __share?: (text: string) => boolean } }
+
+// ---- copiar ----
+
+/** O último item copiado, para colar outro igual. `text` confere se a área de transferência ainda é a mesma. */
+let copied: { item: Item; board: string; text: string } | null = null;
+window.addEventListener("blur", () => { if (copied && !copied.text) copied = null; }); // imagem: outro app pode ter copiado algo
+
+async function copyItem(o: Item) {
+  const text = o.type === "video" ? watchUrl(o.yt) : o.type === "page" ? o.url : o.type === "image" || o.type === "stroke" ? "" : wordsOf(o);
+  copied = { item: structuredClone(o), board: store.id, text };
+  try {
+    if (text) await navigator.clipboard.writeText(text);
+    else if (o.type === "image" && !isVideoFile(o.src)) {
+      const bitmap = await createImageBitmap(new Blob([(await readMedia(store.id, o.src)) as BlobPart]));
+      const c = o.crop ?? { x: 0, y: 0, w: 1, h: 1 }, canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, bitmap.width * c.w);
+      canvas.height = Math.max(1, bitmap.height * c.h);
+      canvas.getContext("2d")!.drawImage(bitmap, -bitmap.width * c.x, -bitmap.height * c.y);
+      const png = new Promise<Blob>((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("sem imagem"))), "image/png"));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    }
+  } catch { /* o sistema não deixou: colar aqui dentro ainda funciona */ }
+  say("Copiado.");
+}
+
+async function pasteCopied() {
+  if (!copied) return;
+  const { item, board: from } = copied, o = { ...structuredClone(item), id: newId(), addedAt: new Date().toISOString(), placed: true };
+  const src = o.type === "image" ? o.src : o.type === "page" ? o.image : undefined;
+  if (src && from !== store.id) await boards.saveMedia(store.id, src.replace("media/", ""), await readMedia(from, src));
+  Object.assign(o, from === store.id && item.placed ? { x: item.x + 24, y: item.y + 24 } : spotFor(o.w, ui.height(o, o.w)));
+  copied.item = structuredClone(o);
+  copied.board = store.id;
+  store.change((d) => d.items.push(o));
+  ui.select("item", o.id);
+}
+
+// ---- barra de cima ----
+
+const search = el("input");
+Object.assign(search, { id: "search", type: "text", autocomplete: "off", spellcheck: false });
+search.addEventListener("input", () => { ui.query = search.value.trim(); refresh(); });
+const clearSearch = () => { search.value = ""; ui.query = ""; search.blur(); refresh(); };
+const form = el("form", "search", icon("search"), search);
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const found = readText(search.value);
+  // Só texto é busca; com link, guarda.
+  if (found.videos.length || found.urls.length || found.images.length) { void add(found); clearSearch(); }
+  else if (onBoard()) { const first = store.doc.items.find((o) => o.placed && ui.query && wordsOf(o).toLowerCase().includes(ui.query.toLowerCase())); if (first) board.reveal(first); }
+  else search.blur();
+});
+search.addEventListener("keydown", (e) => { if (e.key === "Escape") clearSearch(); });
+const addNote = button("", () => ui.addNote(), "add-note");
+addNote.append(icon("note"), "Nota");
+addNote.title = "Nota nova (N)";
+const autoButton = button("", () => ui.toggleAuto(), "auto-button");
+autoButton.append(icon("tidy"), "Organizar");
+autoButton.title = "Organizar em colunas (O)";
+const toggle = el("div", "toggle");
+const nameText = el("span", "name");
+const boardButton = button("", () => (menu.open ? menu.close() : void menu.show()), "board-name");
+boardButton.append(icon("boards"), nameText, icon("down"));
+function renderName() {
+  nameText.textContent = boardName(store.doc);
+  boardButton.title = `Meus quadros. Aberto: ${boardName(store.doc)}`;
+  boardButton.setAttribute("aria-label", boardButton.title);
+  const title = document.querySelector(".titlebar-title");
+  document.title = `${boardName(store.doc)} — Outthinker`;
+  if (title) title.textContent = document.title;
+}
+const top = el("header", "top glass", boardButton, form, autoButton, addNote, toggle);
+top.id = "top";
+
+/** No celular: trocar entre a coluna e o quadro livre. */
+function renderToggle() {
+  toggle.hidden = !ui.compact;
+  toggle.replaceChildren(iconButton(ui.free ? "cards" : "fit", ui.free ? "Ver em coluna" : "Ver o quadro livre", () => {
+    ui.free = !ui.free;
+    ui.selected = null;
+    refresh();
+    if (ui.free) requestAnimationFrame(() => requestAnimationFrame(board.fit));
+  }));
+}
+
+// ---- ferramentas ----
+
+const tools = el("nav", "toolbar glass");
+tools.setAttribute("aria-label", "Ferramentas");
+const zoom = el("div", "zoom glass");
+zoom.setAttribute("role", "toolbar");
+zoom.setAttribute("aria-label", "Zoom e grade");
+const percent = button("100%", () => board.resetZoom(), "percent");
+percent.title = "Zoom em 100% (Ctrl+0)";
+board.onView = () => { percent.textContent = `${Math.round(store.doc.view.scale * 100)}%`; };
+const options = el("div", "options glass");
+options.setAttribute("role", "toolbar");
+options.addEventListener("pointerdown", (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }); // não tira o cursor do texto
+
+function renderTools() {
+  const tool = (t: Tool, i: Parameters<typeof iconButton>[0], tip: string) => iconButton(i, tip, () => ui.setTool(ui.tool === t && t !== "select" ? "select" : t), ui.tool === t ? "active" : "");
+  const undo = iconButton("undo", "Desfazer (Ctrl+Z)", store.undo), redo = iconButton("redo", "Refazer (Ctrl+Shift+Z)", store.redo);
+  undo.disabled = !store.canUndo();
+  redo.disabled = !store.canRedo();
+  const image = iconButton("image", "Imagem ou GIF", () => picker.click());
+  if (ui.compact && !ui.free) {
+    tools.replaceChildren(el("div", "", iconButton("note", "Nota nova", ui.addNote), image, iconButton("plus", "Adicionar", plusMenu, "active plus"), iconButton("draw", "Desenhar", () => sketch.show()), iconButton("tidy", "Organizar em colunas", ui.toggleAuto, store.doc.auto ? "on" : "")));
+  } else {
+    tools.replaceChildren(
+      el("div", "", tool("select", "select", "Selecionar (V)"), tool("text", "text", "Texto (T)"), tool("draw", "draw", "Desenho livre (D)")),
+      el("div", "", iconButton("note", "Nota (N)", ui.addNote), image, tool("group", "group", "Grupo: arraste no quadro")),
+      el("div", "", undo, redo),
+      ui.compact ? "" : el("div", "", iconButton("fit", "Ver o quadro inteiro (Shift+1)", board.fit)));
+  }
+  zoom.replaceChildren(iconButton("zoomOut", "Diminuir o zoom (Ctrl−)", () => board.zoomBy(1 / 1.2)), percent, iconButton("zoomIn", "Aumentar o zoom (Ctrl+)", () => board.zoomBy(1.2)), el("hr"),
+    iconButton(settings.grid === "lines" ? "lines" : "dots", "Grade: nenhuma, pontos, linhas (Shift+G)", nextGrid, settings.grid === "none" ? "" : "on"),
+    iconButton("magnet", "Ímã de alinhamento (G)", () => flip("snap"), settings.snap ? "on" : ""),
+    iconButton("panel", "Painel Para organizar (P)", () => flip("panel"), settings.panel ? "on" : ""));
+  renderOptions();
+}
+
+/** Opções do desenho ou do texto que está em uso. */
+function renderOptions() {
+  const o = editor.item ?? (ui.selected?.kind === "item" ? itemById(ui, ui.selected.id) : undefined), text = o?.type === "text" ? o : null;
+  const draw = ui.tool === "draw";
+  options.hidden = !onBoard() || (!draw && ui.tool !== "text" && !text);
+  if (options.hidden) return;
+  options.setAttribute("aria-label", draw ? "Opções do desenho" : "Opções do texto");
+  options.replaceChildren(...(draw ? drawOptions(renderOptions) : textOptions(text ?? { font: settings.font, color: settings.textColor, wrap: settings.wrap }, setText)));
+}
+function setText(change: Partial<TextStyle>) {
+  setting({ ...(change.font && { font: change.font }), ...(change.color && { textColor: change.color }), ...(change.wrap !== undefined && { wrap: change.wrap }) });
+  const writing = editor.item, id = writing?.id ?? (ui.selected?.kind === "item" ? ui.selected.id : "");
+  if (writing) { store.live(() => Object.assign(writing, change)); editor.refresh(); }
+  else if (itemById(ui, id)?.type === "text") patch(id, (o) => Object.assign(o, change));
+  renderOptions();
+}
+
+const flip = (key: "snap" | "panel" | "previews" | "gifs" | "wrap" | "toolbar" | "titlebar") => { setting({ [key]: !settings[key] }); refresh(); };
+const nextGrid = () => { setting({ grid: GRIDS[(GRIDS.indexOf(settings.grid) + 1) % GRIDS.length] }); refresh(); };
+
+// ---- menus ----
+
+function itemMenu(o: Item): Entry[] {
+  const g = groupOf(store.doc, o);
+  const head = el("div", "popup-head", mini(ui, o), el("span", "", el("strong", "", titleOf(o)), el("small", "meta", `${metaOf(o)}${g ? ` · em ${g.name || "Sem nome"}` : ""}`)));
+  const link = o.type === "page" ? o.url : o.type === "video" ? watchUrl(o.yt) : "";
+  return [
+    ui.compact ? { head } : { title: metaOf(o) },
+    ...(o.type === "video" ? [{ icon: "play", text: "Assistir", run: () => ui.watch(o) } as const] : []),
+    ...(link ? [{ icon: "link", text: o.type === "video" ? "Abrir no YouTube" : "Abrir no navegador", run: () => ui.open(link) } as const, { icon: "reload", text: "Atualizar a prévia", run: () => ui.want(o, true) } as const] : []),
+    ...(o.type === "text" ? [{ icon: "edit", text: "Editar", run: () => ui.editText(o) } as const] : []),
+    ...(o.type === "note" ? [{ icon: "edit", text: "Editar", run: () => { ui.editing = o.id; ui.refresh(); } } as const] : []),
+    ...(o.type === "image" ? [{ icon: "crop", text: "Recortar", run: () => ui.cropImage(o.id) } as const] : []),
+    ...(o.type === "image" && o.animated ? [{ icon: o.paused ? "play" : "pause", text: o.paused ? "Tocar GIF" : "Pausar GIF", run: () => ui.toggleGif(o.id) } as const] : []),
+    { icon: "copy", text: "Copiar", key: "Ctrl+C", run: () => ui.copy(o) },
+    ...(ui.compact ? [{ icon: "group", text: "Mudar de grupo", run: () => ui.select("item", o.id) } as const]
+      : [{ icon: "front", text: "Trazer para frente", key: "Ctrl+Shift+↑", run: () => ui.stack(o, true) } as const, { icon: "behind", text: "Enviar para trás", key: "Ctrl+Shift+↓", run: () => ui.stack(o, false) } as const]),
+    null,
+    { icon: "trash", text: "Apagar", key: "Delete", danger: true, run: () => ui.remove("item", o.id) },
+  ];
+}
+function boardEntries(): Entry[] {
+  const g = (value: Grid, label: string, i: "group" | "dots" | "lines") => ({ label, icon: i, on: settings.grid === value, run: () => { setting({ grid: value }); refresh(); } });
+  return [
+    { title: "Grade" },
+    { choices: [g("none", "Nenhuma", "group"), g("dots", "Pontos", "dots"), g("lines", "Linhas", "lines")] },
+    { choices: [10, 20, 40, 80].map((n) => ({ label: `${n} px`, on: settings.gridSize === n, run: () => { setting({ gridSize: n }); refresh(); } })) },
+    null,
+    { icon: "magnet", text: "Ímã de alinhamento", key: "G", on: settings.snap, run: () => flip("snap") },
+    { icon: "link", text: "Prévia de links", key: "L", on: settings.previews, run: togglePreviews },
+    { icon: "play", text: "Animar GIFs", on: settings.gifs, run: () => flip("gifs") },
+    { icon: "wrap", text: "Quebra automática", key: "Q", on: settings.wrap, run: () => setText({ wrap: !settings.wrap }) },
+    { icon: "tidy", text: "Manter organizado", key: "O", on: !!store.doc.auto, run: ui.toggleAuto },
+    null,
+    { icon: "panel", text: "Painel Para organizar", key: "P", on: settings.panel, run: () => flip("panel") },
+    { icon: "back", text: "Barra de ferramentas", on: settings.toolbar, run: () => flip("toolbar") },
+    { icon: "window", text: "Barra de título", on: settings.titlebar, run: () => flip("titlebar") },
+    null,
+    { icon: "undo", text: "Desfazer", key: "Ctrl+Z", off: !store.canUndo(), run: store.undo },
+    { icon: "redo", text: "Refazer", key: "Ctrl+Shift+Z", off: !store.canRedo(), run: store.redo },
+    { icon: "keyboard", text: "Atalhos de teclado", key: "?", run: shortcuts },
+    { icon: "reload", text: "Procurar atualizações", run: () => void checkForUpdate(tellUpdate, true) },
+  ];
+}
+function showMenu(at: Point, item: Item | null) {
+  popup.show(at, ui.compact, () => {
+    const now = item && itemById(ui, item.id);
+    return now ? itemMenu(now) : boardEntries().filter((e) => !ui.compact || !e || !("text" in e) || !/Barra|Painel|Atalhos/.test(e.text));
+  });
+}
+function plusMenu() {
+  popup.show({ x: 0, y: 0 }, true, () => [
+    { icon: "link", text: "Colar um link", run: () => setTimeout(() => search.focus()) },
+    { icon: "text", text: "Escrever um texto", run: () => ui.editText(null) },
+    { icon: "note", text: "Nota", run: ui.addNote },
+    { icon: "image", text: "Imagem ou GIF", run: () => picker.click() },
+    { icon: "group", text: "Novo grupo", run: () => newShelf(ui) },
+    null,
+    { icon: "open", text: "Abrir arquivo .board ou CSV", run: menu.pickFile },
+    { icon: "saveAs", text: "Salvar uma cópia", run: () => void menu.exportCopy() },
+  ]);
+}
+function togglePreviews() { flip("previews"); say(settings.previews ? "Os links mostram imagem e resumo." : "Os links mostram só o título, e o app não busca prévias."); }
+const tellUpdate = (text: string, url?: string) => (url ? say(text, "Ver", () => ui.open(url)) : say(text));
+
+// ---- tela ----
+
+let toastTimer = 0;
+function say(text: string, action?: string, run?: () => void) {
+  toast.replaceChildren(text);
+  if (action && run) toast.append(button(action, () => { toast.hidden = true; run(); }));
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (toast.hidden = true), 5000);
+}
+
+function renderStatus() {
+  const g = store.doc.groups.length, saved = store.savedAt?.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  status.textContent = store.problem || [saved && `Salvo às ${saved}`, `${g} ${g === 1 ? "grupo" : "grupos"}`, count(store.doc.items.length)].filter(Boolean).join(" · ");
+  status.classList.toggle("error", !!store.problem);
+}
+
+let pressing = false, queued = false, waiting = false;
+
+/** Texto em edição (fora da busca): redesenhar agora tiraria o foco e o que está sendo digitado. */
+function typing() {
+  const a = document.activeElement;
+  return !!a?.closest("textarea, input:not([type=checkbox]):not([type=range]):not([type=color]), select") && !a.closest("#top, .editor");
+}
+function refresh() {
+  if (queued) return;
+  queued = true;
+  setTimeout(() => {
+    queued = false;
+    if (pressing || typing()) { waiting = true; return; }
+    waiting = false;
+    render();
+  });
+}
+const resume = () => setTimeout(() => waiting && refresh(), 30); // depois do clique que está terminando
+window.addEventListener("pointerdown", () => (pressing = true), true);
+for (const t of ["pointerup", "pointercancel", "dragend", "drop", "contextmenu"]) window.addEventListener(t, () => { pressing = false; resume(); }, true);
+window.addEventListener("focusout", resume);
+
+/** Rolagem da lista e da prévia: voltar da prévia cai no mesmo ponto da lista. */
+const panelScroll = new Map<string, number>();
+let panelShows = "lista";
+
+function render() {
+  document.body.classList.toggle("compact", ui.compact);
+  document.body.classList.toggle("no-titlebar", !settings.titlebar);
+  const free = onBoard();
+  document.body.classList.toggle("free", free);
+  if (resized && store.doc.auto) store.live(store.tidy);
+  resized = false;
+  ui.hints = new Map(inboxOf(ui).slice(0, 40).flatMap((o) => { const g = suggest(store.doc, o); return g ? [[o.id, g] as const] : []; }));
+  renderName();
+  autoButton.setAttribute("aria-pressed", String(!!store.doc.auto));
+  renderToggle();
+  renderTools();
+  renderStatus();
+  search.placeholder = ui.compact ? "Colar ou procurar" : "Colar qualquer coisa ou procurar";
+  search.setAttribute("aria-label", search.placeholder);
+  tools.hidden = !settings.toolbar && !ui.compact;
+  zoom.hidden = ui.compact;
+  board.root.hidden = !free;
+  scroll.hidden = free;
+  if (free) board.render();
+  else {
+    const at = scroll.scrollTop, cells = scroll.querySelector(".cells")?.scrollLeft ?? 0;
+    scroll.replaceChildren(grid(ui));
+    scroll.scrollTop = at;
+    scroll.querySelector(".cells")?.scrollTo(cells, 0);
+    const area = ui.editing && scroll.querySelector<HTMLTextAreaElement>(`[data-id="${ui.editing}"] textarea`);
+    if (area) { area.focus(); area.scrollIntoView({ block: "center" }); }
+  }
+  // O editor de texto fica no quadro; na coluna do celular, por cima dela.
+  const home = free ? board.root : stage;
+  if (editor.root.parentElement !== home) home.append(editor.root);
+  const more = editor.open ? null : details(ui);
+  const old = side.querySelector(".panel-body"), showing = more ? ui.selected!.id : "lista";
+  if (old) panelScroll.set(panelShows, old.scrollTop);
+  if (panelShows !== "lista" && panelShows !== showing) panelScroll.delete(panelShows);
+  panelShows = showing;
+  const sheet = ui.compact && !!more && !ui.free;
+  scrim.hidden = !sheet;
+  side.hidden = ui.compact ? !sheet : !settings.panel;
+  side.replaceChildren(...(more ? [more] : ui.compact ? [] : inbox(ui)));
+  const body = side.querySelector(".panel-body");
+  if (body) body.scrollTop = panelScroll.get(showing) ?? 0;
+  watch.render();
+  afterRender?.();
+  afterRender = null;
+}
+
+narrow.addEventListener("change", () => { ui.compact = narrow.matches; refresh(); });
+
+// ---- botão Voltar do Android: fecha o que está por cima antes de sair do app ----
+
+function closeTop(): (() => void) | null {
+  const help = document.querySelector<HTMLElement>(".shortcuts");
+  if (document.querySelector(".cropper")) return () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  if (help) return () => help.remove();
+  if (popup.open) return popup.close;
+  if (menu.open) return () => menu.close();
+  if (editor.open) return () => editor.close();
+  return scrim.hidden ? null : () => ui.deselect();
+}
+/** Mantém uma entrada no histórico enquanto algo está aberto. O foco e o desenho cuidam da própria entrada. */
+function syncBack() {
+  if (!ui.compact || watch.open || sketch.open) return;
+  const marked = !!history.state?.layer;
+  if (closeTop() && !marked) history.pushState({ layer: true }, "");
+  else if (!closeTop() && marked) history.back();
+}
+window.addEventListener("popstate", () => {
+  if (!history.state?.layer && ui.compact) closeTop()?.();
+  setTimeout(syncBack);
+});
+// O segundo aviso pega o que abre depois de ler o disco.
+window.addEventListener("click", () => { setTimeout(syncBack); setTimeout(syncBack, 400); }, true);
+window.addEventListener("contextmenu", () => setTimeout(syncBack), true);
+
+// ---- teclado, colar e arrastar ----
+
+window.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
+  const stop = (fn: () => void) => { e.preventDefault(); fn(); };
+  if (mod && key === "s") return stop(() => void menu.exportCopy());
+  if (mod && key === "o") return stop(menu.pickFile);
+  if (mod && key === "n") return stop(() => void menu.create());
+  const help = document.querySelector<HTMLElement>(".shortcuts");
+  if (help) { if (key === "escape" || key === "?") help.remove(); return; }
+  if (popup.open) { if (key === "escape") popup.close(); return; }
+  if (menu.open) { if (key === "escape") menu.close(); return; }
+  if (watch.open) { if (key === "escape" && !typing()) watch.close(); return; }
+  if (sketch.open) { if (key === "escape") sketch.close(); return; }
+  if ((e.target as Element).closest?.("input:not([type=checkbox]):not([type=range]), textarea, select") || document.querySelector(".cropper")) return;
+  const item = ui.selected?.kind === "item" ? itemById(ui, ui.selected.id) : undefined;
+  if (mod && key === "z") return stop(e.shiftKey ? store.redo : store.undo);
+  if (mod && key === "y") return stop(store.redo);
+  if (mod && key === "f") return stop(() => search.focus());
+  if (mod && key === "0") return stop(board.resetZoom);
+  if (mod && (key === "=" || key === "+")) return stop(() => board.zoomBy(1.2));
+  if (mod && key === "-") return stop(() => board.zoomBy(1 / 1.2));
+  if (mod && e.shiftKey && key === "arrowup" && item) return stop(() => ui.stack(item, true));
+  if (mod && e.shiftKey && key === "arrowdown" && item) return stop(() => ui.stack(item, false));
+  if (mod && key === "c" && item && !getSelection()?.toString()) return stop(() => ui.copy(item));
+  if (mod || e.altKey) return;
+  if (key === "escape") return ui.tool !== "select" ? ui.setTool("select") : ui.deselect();
+  if ((key === "delete" || key === "backspace") && ui.selected) return ui.remove(ui.selected.kind, ui.selected.id);
+  if (key.startsWith("arrow") && item?.placed && !store.doc.auto && onBoard()) {
+    const n = e.shiftKey ? settings.gridSize : 2, d = { arrowup: [0, -n], arrowdown: [0, n], arrowleft: [-n, 0], arrowright: [n, 0] }[key];
+    if (d) return stop(() => patch(item.id, (o) => { o.x += d[0]; o.y += d[1]; }));
+  }
+  if (e.code === "Digit1" && e.shiftKey) return stop(board.fit);
+  if (key === "?") return stop(shortcuts);
+  if (key === "p") return flip("panel");
+  if (key === "o") return ui.toggleAuto();
+  if (key === "l") return togglePreviews();
+  if (key === "n") return stop(ui.addNote);
+  if (key === "g") return e.shiftKey ? nextGrid() : flip("snap");
+  if (key === "q") { const t = item?.type === "text" ? item.wrap : settings.wrap; return setText({ wrap: !t }); }
+  if (!onBoard()) return;
+  if (ui.tool === "draw") {
+    if ("123".includes(key)) { setting({ brush: BRUSHES[Number(key) - 1][0] }); return renderOptions(); }
+    if (key === "[" || key === "]") { setting({ size: Math.min(48, Math.max(1, settings.size + (key === "]" ? 1 : -1))) }); return renderOptions(); }
+  }
+  const tool = ({ v: "select", t: "text", d: "draw" } as Record<string, Tool>)[key];
+  if (tool) stop(() => ui.setTool(tool));
+});
+
+window.addEventListener("paste", (e) => {
+  if (watch.open || menu.open || sketch.open || !e.clipboardData) return;
+  const field = (e.target as Element).closest?.("input, textarea");
+  if (field && field !== search) return;
+  const text = e.clipboardData.getData("text/plain");
+  if (!field && copied && (copied.text ? copied.text === text : !text)) { e.preventDefault(); void pasteCopied(); return; }
+  const got = readTransfer(e.clipboardData);
+  // Na busca, um texto simples é só uma busca.
+  if (field && !got.videos.length && !got.urls.length && !got.images.length) return;
+  e.preventDefault();
+  if (field) clearSearch();
+  if (got.files.length) return void takeFiles(got.files);
+  void add(got).then((ok) => { if (!ok) say("Não encontrei nada para guardar no que você colou."); });
+});
+
+window.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dropping"); });
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dropping"); });
+window.addEventListener("dragend", () => document.body.classList.remove("dropping"));
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  document.body.classList.remove("dropping");
+  const data = e.dataTransfer;
+  if (!data || watch.open) return;
+  const target = e.target instanceof Element ? e.target : null, p = board.worldAt(e);
+  const at = onBoard() && target?.closest(".board") ? { x: Math.round(p.x - CARD_W / 2), y: Math.round(p.y - 60) } : undefined;
+  const own = data.getData("text/x-outthinker-item");
+  if (own) { if (at) store.change((d) => { const o = d.items.find((i) => i.id === own); if (o) { Object.assign(o, at, { placed: true }); toFront(d.items, o); } }); return; }
+  const got = readTransfer(data);
+  if (got.files.length) return void takeFiles(got.files);
+  void add(got, at).then((ok) => { if (!ok) say("Não encontrei nada para guardar no que você soltou."); });
+});
+
+// ---- início ----
+
+stage.append(board.root, scroll, top, tools, zoom, options, scrim, side);
+app.append(stage, status, watch.root, sketch.root, menu.root, popup.root, toast, picker);
+setupTitlebar(async () => { editor.close(); (document.activeElement as HTMLElement | null)?.blur(); await store.flush(); });
+await store.load();
+if (store.problem) say(store.problem);
+render();
+void document.fonts.ready.then(refresh);
+window.__share = (text) => {
+  if (watch.open) watch.close();
+  if (menu.open) menu.close();
+  popup.close();
+  void add(readText(text), undefined, true).then((ok) => { if (!ok) say("Não encontrei nada para guardar no que foi compartilhado."); });
+  return true;
+};
+if (inApp) {
+  if (isLinux) relay = await invoke<string | null>("player_origin").catch(() => null);
+  const takeFile = async () => {
+    const file = await invoke<[string, string] | null>("take_file").catch(() => null);
+    if (file) await menu.openBytes(fromBase64(file[1]), file[0]);
+  };
+  await takeFile();
+  void listen("open-file", takeFile);
+  void checkForUpdate(tellUpdate);
+}

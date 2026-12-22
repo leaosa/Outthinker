@@ -1,0 +1,115 @@
+name: Build
+
+# Só roda à mão: aba Actions > Build > Run workflow. Um push nunca gera build.
+on:
+  workflow_dispatch:
+
+# Um build novo da mesma branch cancela o anterior.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Onde o app procura versões novas.
+  VITE_UPDATE_REPO: ${{ github.repository }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+      - run: npm ci
+      - run: npm test
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      # O .exe direto, sem instalador: usa o WebView2 que já vem no Windows 10 e 11.
+      - run: npx tauri build --no-bundle
+      - uses: actions/upload-artifact@v6
+        with:
+          name: outthinker-windows
+          path: src-tauri/target/release/outthinker.exe
+          if-no-files-found: error
+
+  linux:
+    # A versão mais antiga disponível: o AppImage abre dela para frente.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+      - run: npm ci
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      # Depende de sites de fora: avisa, mas não derruba o build.
+      - name: Prévias com a internet de verdade
+        continue-on-error: true
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored
+      - run: npx tauri build --bundles appimage
+      - run: mkdir out && cp src-tauri/target/release/bundle/appimage/*.AppImage out/outthinker.AppImage && ls -lh out
+      - uses: actions/upload-artifact@v6
+        with:
+          name: outthinker-linux
+          path: out/*.AppImage
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+      - run: npm ci
+      # O projeto Android é gerado a cada build, com o ícone do app.
+      - name: Gerar o projeto Android
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
+          npx tauri android init --ci
+          npx tauri icon src-tauri/icons/app.svg
+          grep -n enableEdgeToEdge -r src-tauri/gen/android/app/src/main/java --include=MainActivity.kt
+          node scripts/android.mjs
+      # A mesma chave de teste em todo build: um APK novo instala por cima do anterior sem apagar o quadro.
+      - name: Chave de teste
+        run: mkdir -p ~/.android && cp src-tauri/android/debug.keystore ~/.android/debug.keystore
+      # Versão de teste (debug): já sai assinada e instala direto no celular.
+      - run: npx tauri android build --debug --apk --target aarch64
+      - name: Juntar o APK
+        run: |
+          mkdir out
+          cp "$(find src-tauri/gen/android -name '*.apk' | head -1)" out/outthinker.apk
+          ls -lh out
+      - uses: actions/upload-artifact@v6
+        with:
+          name: outthinker-android
+          path: out/*.apk
+          if-no-files-found: error

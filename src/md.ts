@@ -1,0 +1,77 @@
+/** Markdown simples na tela: títulos, negrito, listas, tarefas, citações e código. Texto entra sempre como texto, nunca como HTML. */
+import { Lexer, type Token, type Tokens } from "marked";
+import { el } from "./dom";
+
+/** Tira os códigos (&amp; etc.) que o leitor de Markdown deixa. */
+const decode = (s: string) => new DOMParser().parseFromString(s, "text/html").documentElement.textContent ?? s;
+const plain = (s: string) => (/&[#\w]+;/.test(s) ? decode(s) : s);
+
+/** `toggle` recebe o número da tarefa clicada (0 é a primeira). */
+export function markdown(md: string, toggle?: (index: number) => void): HTMLElement {
+  let tasks = 0;
+  const inline = (tokens: Token[] = []): Node[] => tokens.flatMap((t): Node[] => {
+    switch (t.type) {
+      case "strong": return [el("strong", "", ...inline(t.tokens))];
+      case "em": return [el("em", "", ...inline(t.tokens))];
+      case "del": return [el("s", "", ...inline(t.tokens))];
+      case "codespan": return [el("code", "", plain(t.text))];
+      case "br": return [el("br")];
+      case "link": {
+        if (!/^https?:/i.test(t.href)) return inline(t.tokens);
+        const a = el("span", "link", ...inline(t.tokens));
+        a.dataset.href = t.href;
+        a.title = `Ctrl+clique para abrir: ${t.href}`;
+        return [a];
+      }
+      case "checkbox": return [];
+      case "text": case "escape": return "tokens" in t && t.tokens ? inline(t.tokens) : [document.createTextNode(plain((t as Tokens.Text).text))];
+      default: return [document.createTextNode(plain(t.raw))];
+    }
+  });
+  const block = (tokens: Token[]): Node[] => tokens.flatMap((t): Node[] => {
+    switch (t.type) {
+      case "space": case "checkbox": return [];
+      case "heading": return [el((["h3", "h4", "h5"] as const)[Math.min(2, t.depth - 1)], "", ...inline(t.tokens))];
+      case "paragraph": return [el("p", "", ...inline(t.tokens))];
+      case "text": return [el("span", "", ...inline(t.tokens ?? [t]))];
+      case "blockquote": return [el("blockquote", "", ...block(t.tokens ?? []))];
+      case "code": return [el("pre", "", (t as Tokens.Code).text)];
+      case "hr": return [el("hr")];
+      case "list": {
+        const l = t as Tokens.List, node = el(l.ordered ? "ol" : "ul");
+        if (l.ordered && typeof l.start === "number") (node as HTMLOListElement).start = l.start;
+        node.append(...l.items.map((item) => {
+          const li = el("li", item.task ? "task" : "");
+          if (item.task) {
+            const i = tasks++, box = el("input");
+            box.type = "checkbox";
+            box.checked = !!item.checked;
+            box.disabled = !toggle;
+            box.setAttribute("aria-label", "Feito");
+            box.addEventListener("change", () => toggle?.(i));
+            li.append(box);
+            if (item.checked) li.classList.add("done");
+          }
+          const body = el("div", "", ...block(item.tokens));
+          li.append(body);
+          return li;
+        }));
+        return [node];
+      }
+      default: return [el("p", "", plain(t.raw))];
+    }
+  });
+  return el("div", "md", ...block(new Lexer({ gfm: true, breaks: true }).lex(md.replace(/\r\n/g, "\n"))));
+}
+
+/** Marca ou desmarca a tarefa de número `index` no texto. */
+export function toggleTask(md: string, index: number): string {
+  let n = -1, fence = "";
+  return md.split("\n").map((line) => {
+    // Dentro de um bloco de código, "[ ]" é só texto.
+    const mark = /^\s*(```+|~~~+)/.exec(line)?.[1];
+    if (mark && (!fence || (mark[0] === fence[0] && mark.length >= fence.length))) { fence = fence ? "" : mark; return line; }
+    if (fence) return line;
+    return line.replace(/^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])/, (all, a, x, b) => (++n === index ? a + (x === " " ? "x" : " ") + b : all));
+  }).join("\n");
+}
