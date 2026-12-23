@@ -259,8 +259,6 @@ export function toggleFold(doc: Doc, g: Group) {
   hold(doc);
   if (g.folded === undefined) {
     for (const [n, id] of strokes) n.in = id;
-    // O espaço que ele ocupava sai também dos grupos em volta, que nunca ficam menores que o conteúdo.
-    for (let up = groupOf(doc, g); up; up = groupOf(doc, up)) if (up.folded === undefined) up.h = Math.max(110, up.h - (g.h - GROUP_HEAD));
     g.folded = g.h;
     g.h = GROUP_HEAD;
   } else {

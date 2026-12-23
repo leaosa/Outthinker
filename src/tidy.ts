@@ -77,22 +77,26 @@ function plan(doc: Doc, height: Height) {
       }
       bottoms.fill(y + (isGroup(o) ? o.h : Math.round(height(o, o.w))) + INNER, c, c + span);
     }
-    return Math.max(...bottoms) - INNER + PAD - g.y;
+    // Um desenho feito no fundo do grupo também conta.
+    const drawn = strokes.filter((s) => s.on === g).map((s) => s.dy + height(s.stroke, s.stroke.w) + PAD);
+    return Math.max(Math.max(...bottoms) - INNER + PAD - g.y, ...drawn);
   };
   /** Depois de arrumar, só o que está escondido continua com o grupo anotado. */
   const finish = () => {
     for (const { stroke, on, dx, dy } of strokes) Object.assign(stroke, { x: on.x + dx, y: on.y + dy });
     for (const n of [...doc.groups, ...doc.items]) if (!hidden.has(n)) delete n.in;
   };
-  return { roots: doc.groups.filter((g) => !g.in), loose: doc.items.filter((o) => o.placed && !o.in), strokes, back, move, fill, finish };
+  const empty = (g: Group) => !kids.get(g.id)!.some((o) => isGroup(o) || isPin(o));
+  return { empty, roots: doc.groups.filter((g) => !g.in), loose: doc.items.filter((o) => o.placed && !o.in), strokes, back, move, fill, finish };
 }
 
 /**
  * Com o "Organizar" desligado: arruma só o que está dentro de cada grupo. Grupos e cartões soltos ficam onde a
- * pessoa pôs, e o grupo só cresce para baixo. O que ficaria coberto por ele desce o necessário.
+ * pessoa pôs, e a altura do grupo acompanha o conteúdo (vazio, fica como está). O que ficaria coberto por ele desce
+ * o necessário. Com `grow`, o grupo não encolhe: é assim enquanto a pessoa arrasta, para ele não fugir da mão.
  */
-export function tidyInside(doc: Doc, height: Height) {
-  const { roots, loose, strokes, back, move, fill, finish } = plan(doc, height);
+export function tidyInside(doc: Doc, height: Height, grow = false) {
+  const { empty, roots, loose, strokes, back, move, fill, finish } = plan(doc, height);
   const held = new Set<Item>(strokes.map((s) => s.stroke));
   const box = (o: Node): Box => ({ x: o.x, y: o.y, w: o.w, h: isGroup(o) ? o.h : height(o, o.w) });
   const around: Node[] = [...roots, ...loose.filter((o) => !held.has(o))];
@@ -106,10 +110,11 @@ export function tidyInside(doc: Doc, height: Height) {
       push(o, was);
     }
   };
+  const tall = (g: Group, need: number) => (grow || empty(g) ? Math.max(g.h, back.get(g)!, need) : Math.max(110, need));
   for (const g of byReading(roots)) {
     if (g.folded !== undefined) continue;
     const old = box(g);
-    g.h = Math.max(g.h, back.get(g)!, fill(g, units(g), (inner, need) => Math.max(inner.h, back.get(inner)!, need)));
+    g.h = tall(g, fill(g, units(g), tall));
     if (g.h > old.h) push(g, old);
   }
   // Dois grupos não ficam um em cima do outro: quem foi mexido por último (o fim da lista) desce.

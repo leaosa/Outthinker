@@ -90,6 +90,8 @@ describe("só dentro dos grupos", () => {
     d.items.push(a, b, loose, note);
     const still = structuredClone([d.groups, loose, note]);
     tidyInside(d, height);
+    expect(d.groups[0].h).toBe(b.y + Math.round(height(b, b.w)) + 17); // só a altura acompanha o conteúdo
+    (still[0] as typeof d.groups)[0].h = d.groups[0].h;
     expect([d.groups, loose, note]).toEqual(still);
     expect([a, b].map((o) => [o.x, o.y])).toEqual([[17, 47], [17, 247]]); // na coluna em que estavam
   });
@@ -256,5 +258,41 @@ describe("mexer à mão dentro de um grupo", () => {
     tidyInside(d, height);
     expect(cols(d)[1]).toBe("b0 b1 n");
     expect(JSON.stringify(d)).not.toContain("flow");
+  });
+});
+
+describe("altura do grupo", () => {
+  const board = () => {
+    const d = emptyDoc();
+    d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w: 220, h: 900 }, { id: "v", name: "", color: "azul", x: 600, y: 0, w: 220, h: 500 });
+    d.items.push(...["a", "b"].map((id, i) => newNote({ id, text: "", x: 17, y: 60 + i * 200, placed: true })));
+    tidyInside(d, height);
+    return d;
+  };
+  it("encolhe e cresce com o que tem dentro; vazio, fica do tamanho desenhado", () => {
+    const d = board(), [g, empty] = d.groups;
+    expect([g.h, empty.h]).toEqual([47 + 50 + 14 + 50 + 17, 500]);
+    (d.items[1] as { text: string }).text = "x".repeat(100);
+    tidyInside(d, height);
+    expect(g.h).toBe(278);
+    d.items.pop();
+    tidyInside(d, height);
+    expect(g.h).toBe(47 + 50 + 17);
+  });
+  it("arrastando não encolhe", () => {
+    const d = board();
+    d.groups[0].h = 600;
+    tidyInside(d, height, true);
+    expect(d.groups[0].h).toBe(600);
+  });
+  it("um desenho no fundo do grupo continua dentro dele", () => {
+    const d = board(), s = newStroke([{ points: [[40, 400, 0.5], [100, 430, 0.5]], color: "#000", size: 3, brush: "caneta" }]);
+    d.groups[0].h = 700;
+    d.items.push(s);
+    tidyInside(d, height);
+    const once = JSON.stringify(d);
+    expect(d.groups[0].h).toBeGreaterThanOrEqual(430);
+    tidyInside(d, height);
+    expect(JSON.stringify(d)).toBe(once);
   });
 });

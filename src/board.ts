@@ -197,7 +197,7 @@ export class Board {
     const members = byGroup(doc), order: HTMLElement[] = [], used = new Set<string>();
     const put = (id: string, sign: string, make: () => HTMLElement, place: (n: HTMLElement) => void) => {
       const old = this.shown.get(id);
-      const was = old && { x: parseFloat(old.node.style.left), y: parseFloat(old.node.style.top) };
+      const was = old && { x: parseFloat(old.node.style.left), y: parseFloat(old.node.style.top), h: old.node.style.height };
       const node = old?.sign === sign ? old.node : make();
       if (old && old.node !== node) old.node.replaceWith(node);
       place(node);
@@ -208,6 +208,7 @@ export class Board {
       const now = { x: parseFloat(node.style.left), y: parseFloat(node.style.top) };
       if (!old) node.animate([{ opacity: 0, scale: "0.94" }, { opacity: 1, scale: "1" }], { duration: 240, easing: EASE });
       else if (was && (was.x !== now.x || was.y !== now.y)) node.animate([{ translate: `${was.x - now.x}px ${was.y - now.y}px` }, { translate: "0 0" }], { duration: 340, easing: EASE });
+      if (was?.h && was.h !== node.style.height) node.animate([{ height: was.h }, { height: node.style.height }], { duration: 340, easing: EASE });
     };
 
     // Os de dentro por cima dos de fora. O que está num grupo minimizado tem `in` e não aparece.
@@ -449,7 +450,7 @@ export class Board {
       pin(d);
       d.items = d.items.filter((o) => !held.has(o.id));
       d.groups = d.groups.filter((g) => !held.has(g.id));
-      tidyInside(d, ui.height);
+      tidyInside(d, ui.height, true);
       return d;
     };
     /** Leva o que está na mão para o lugar onde vai cair, com o grupo já escolhido. */
@@ -471,7 +472,7 @@ export class Board {
       if (now !== key || !this.world.classList.contains("sorting")) {
         key = now;
         seen = rest;
-        if (spot) { seen = structuredClone(doc); pin(seen); land(seen, spot, open); tidyInside(seen, ui.height); }
+        if (spot) { seen = structuredClone(doc); pin(seen); land(seen, spot, open); tidyInside(seen, ui.height, true); }
         this.world.classList.add("sorting");
         this.showAt(seen, mine);
         const mark = spot && [...seen.groups, ...seen.items].find((o) => o.id === id);
@@ -590,13 +591,15 @@ export class Board {
     const fixed = corner(box.w, box.h, { x: box.x + box.w / 2, y: box.y + box.h / 2 });
     const sized = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined;
     const homes = sized ? [...store.doc.groups, ...store.doc.items].filter((n) => isGroup(n) || (n.placed && n.type !== "stroke")).map((n) => [n, groupOf(store.doc, n)?.id] as const) : [];
+    // Com algo dentro, a altura é a do conteúdo: a borda só muda a largura.
+    const fits = homes.some(([, id]) => id === s.id);
     return {
       move: (p) => {
         const { scale } = store.doc.view, dx = (p.x - this.start.x) / scale, dy = (p.y - this.start.y) / scale;
         const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos;
         const g = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined, o = itemById(ui, s.id);
         if (g) {
-          const w = Math.round(Math.max(200, box.w + (left ? -lx : lx))), h = Math.round(Math.max(110, box.h + (top ? -ly : ly)));
+          const w = Math.round(Math.max(200, box.w + (left ? -lx : lx))), h = fits ? box.h : Math.round(Math.max(110, box.h + (top ? -ly : ly)));
           Object.assign(g, { w, h, x: Math.round(left ? box.x + box.w - w : box.x), y: Math.round(top ? box.y + box.h - h : box.y) });
           Object.assign(node?.style ?? {}, { left: `${g.x}px`, top: `${g.y}px`, width: `${w}px`, height: `${h}px` });
         } else if (o) {
