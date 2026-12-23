@@ -10,7 +10,7 @@ import { TextEditor } from "./editor";
 import { icon } from "./icons";
 import { decodeDataUrl, isVideoFile, mediaUrl, readMedia, saveMedia } from "./media";
 import { BoardMenu } from "./menu";
-import { boardName, CARD_W, count, freeSpot, fold, groupOf, hostOf, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, titleOf, wordsOf, type Doc, type Item } from "./model";
+import { boardName, CARD_W, count, freeSpot, fold, groupOf, hostOf, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, titleOf, toggleFold, wordsOf, type Doc, type Item } from "./model";
 import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
 import { ALL_MAX, details, inbox, inboxOf } from "./panel";
 import { Popup, shortcuts, type Entry } from "./popup";
@@ -85,8 +85,8 @@ const ui: Ui = {
     store.change((d) => {
       const o = d.items.find((i) => i.id === item.id), g = d.groups.find((i) => i.id === groupId);
       if (!o) return;
-      if (g) placeInGroup(d, o, g, ui.height);
-      else { o.placed = false; Object.assign(o, spotFor(o.w, ui.height(o, o.w)), { placed: true }); }
+      if (g) placeInGroup(d, o, g);
+      else { o.placed = false; delete o.in; Object.assign(o, spotFor(o.w, ui.height(o, o.w)), { placed: true }); }
       toFront(d.items, o);
     });
     if (!ui.compact) ui.selected = null;
@@ -96,7 +96,12 @@ const ui: Ui = {
   remove(kind, id) {
     if (ui.selected?.id === id) ui.selected = null;
     store.change((d) => {
-      if (kind === "group") d.groups = d.groups.filter((g) => g.id !== id);
+      const g = kind === "group" && d.groups.find((o) => o.id === id);
+      if (g) {
+        if (g.folded !== undefined) toggleFold(d, g); // o que estava nele volta a aparecer
+        d.groups = d.groups.filter((o) => o !== g);
+        for (const n of [...d.groups, ...d.items]) if (n.in === id) { if (g.in) n.in = g.in; else delete n.in; }
+      }
       else d.items = d.items.filter((o) => o.id !== id);
     });
     say("Apagado.", "Desfazer", store.undo);
@@ -104,6 +109,11 @@ const ui: Ui = {
   copy: (item) => void copyItem(item),
   stack(item, front) {
     store.change((d) => { const o = d.items.find((i) => i.id === item.id); if (o) { toFront(d.items, o); if (!front) d.items.unshift(d.items.pop()!); } });
+  },
+  fold(id) {
+    const g = store.doc.groups.find((o) => o.id === id);
+    if (!g) return;
+    store.change((d) => toggleFold(d, g));
   },
   toggleGif(id) {
     if (!settings.gifs) { setting({ gifs: true }); patch(id, (o) => { if (o.type === "image") delete o.paused; }); refresh(); }
@@ -169,7 +179,7 @@ function sortInto(d: Doc, fresh: Item[]): number {
   for (const o of fresh) {
     if (untitled(o) && unknown(o)) { blank.push(o); continue; }
     const g = suggest(d, o);
-    if (g) placeInGroup(d, o, g, ui.height);
+    if (g) placeInGroup(d, o, g);
     else left.push(o);
   }
   // O que já estava solto ajuda a formar uma categoria nova, mas sozinho não sai do lugar.
@@ -179,7 +189,7 @@ function sortInto(d: Doc, fresh: Item[]): number {
     if (!c.items.some((o) => left.includes(o))) continue;
     let g = d.groups.find((o) => fold(o.name) === fold(c.name));
     if (!g) d.groups.push((g = { id: newId(), name: c.name, color: nextColor(d), x: 0, y: 1e6 + made++ * 1000, w: widthFor(c.items.length), h: 140 }));
-    for (const o of c.items) placeInGroup(d, o, g, ui.height);
+    for (const o of c.items) placeInGroup(d, o, g);
   }
   toTop([...blank, ...left.filter((o) => !groupOf(d, o))]);
   return made;

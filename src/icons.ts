@@ -45,6 +45,8 @@ export const ICONS = {
   pause: svg('<g fill="currentColor" stroke="none"><rect x="6" y="5" width="4" height="14" rx="1.200"/><rect x="14" y="5" width="4" height="14" rx="1.200"/></g>'),
   spark: svg('<path d="M12 4l1.800 6.200L20 12l-6.200 1.800L12 20l-1.800-6.200L4 12l6.200-1.800z"/>'),
   down: svg('<path d="M6 9l6 6 6-6"/>'),
+  fold: svg('<path d="M7 4l5 5 5-5M7 20l5-5 5 5"/>'),
+  unfold: svg('<path d="M7 9l5-5 5 5M7 15l5 5 5-5"/>'),
   check: svg('<path d="M5 12.500l4.500 4.500L19 7.500"/>'),
   newBoard: svg('<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M12 11v6M9 14h6"/>'),
   open: svg('<path d="M3 7V5h6l2 2h8v3"/><path d="M3 7v12h15l3-9H7l-4 9"/>'),

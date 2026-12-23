@@ -72,7 +72,7 @@ export class Popup {
 const KEYS: [string, string][] = [
   ["V", "Selecionar"], ["M", "Mover o quadro (de novo para sair)"], ["T", "Texto"], ["D", "Desenho livre"], ["1 2 3", "Caneta, marcador, marca-texto"], ["[ ]", "Diminuir e aumentar o traço"],
   ["N", "Nota nova"], ["Q", "Quebra automática do texto"], ["O", "Organizar"], ["G", "Ímã de alinhamento"], ["Shift+G", "Grade: nenhuma, pontos, linhas"], ["L", "Prévia de links"],
-  ["P", "Painel Para organizar"], ["Ctrl+clique", "Abrir o link no navegador"], ["Duplo clique", "Editar texto ou recortar imagem"], ["Esc", "Fechar ou soltar a seleção"],
+  ["P", "Painel Para organizar"], ["Ctrl+clique", "Abrir o link no navegador"], ["Duplo clique", "Editar, recortar ou minimizar um grupo"], ["Esc", "Fechar ou soltar a seleção"],
   ["Ctrl+Z", "Desfazer"], ["Ctrl+Shift+Z", "Refazer"], ["Ctrl+C", "Copiar o item"], ["Ctrl+V", "Colar no quadro"], ["Delete", "Apagar o item"],
   ["Ctrl+Shift+↑ ↓", "Trazer para frente, enviar para trás"], ["Espaço + arrastar", "Mover o quadro"], ["Roda do mouse", "Zoom"], ["Ctrl+0", "Zoom em 100%"], ["Shift+1", "Ver o quadro inteiro"],
   ["Ctrl+F", "Procurar no quadro"], ["Ctrl+N", "Novo quadro"], ["Ctrl+O", "Abrir arquivo"], ["Ctrl+Shift+S", "Salvar uma cópia"], ["?", "Esta lista"],

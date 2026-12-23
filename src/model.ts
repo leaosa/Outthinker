@@ -23,6 +23,8 @@ interface Base {
   w: number;
   /** Giro em graus. */
   rot?: number;
+  /** Grupo onde está, guardado só enquanto ele (ou um grupo em volta) está minimizado: aí a posição não diz nada. */
+  in?: string;
 }
 export interface Video extends Base { type: "video"; yt: string; title: string; channel: string; why: string; moments: Moment[];
   /** Descrição, palavras-chave e gênero dados pelo YouTube: ajudam a escolher a categoria. */
@@ -50,7 +52,14 @@ export interface Stroke extends Base { type: "stroke"; paths: Ink[]; bw: number;
 
 export type Item = Video | Page | Note | Text | Picture | Stroke;
 export type Pin = Exclude<Item, Stroke>;
-export interface Group { id: string; name: string; color: string; x: number; y: number; w: number; h: number }
+export interface Group { id: string; name: string; color: string; x: number; y: number; w: number; h: number;
+  /** Minimizado: só o cabeçalho aparece. Guarda a altura que ele volta a ter. */
+  folded?: number;
+  /** Acabou de abrir: a altura a que volta quando o quadro for arrumado. */
+  back?: number;
+  in?: string }
+export type Node = Item | Group;
+export const isGroup = (n: Node): n is Group => !("type" in n);
 
 export interface Doc {
   format: typeof FORMAT;
@@ -182,11 +191,32 @@ export interface Box extends Point { w: number; h: number }
 const anchor = (o: Item): Point => ({ x: o.x + o.w / 2, y: o.y + Math.min(50, heightOf(o) / 2) });
 const inside = (g: Box, p: Point) => p.x >= g.x && p.x <= g.x + g.w && p.y >= g.y && p.y <= g.y + g.h;
 
-/** O grupo do ponto; com grupos sobrepostos vale o menor. */
-export function groupAt(doc: Doc, p: Point): Group | null {
-  return doc.groups.filter((g) => inside(g, p)).sort((a, b) => a.w * a.h - b.w * b.h)[0] ?? null;
+const area = (g: Box) => g.w * g.h;
+const byId = (doc: Doc, id?: string) => (id ? doc.groups.find((g) => g.id === id) : undefined);
+
+/** Está dentro de um grupo minimizado, direto ou não? Devolve o minimizado mais de fora, que é o que aparece. */
+export function foldedOver(doc: Doc, n: Node): Group | null {
+  let top: Group | null = null;
+  for (let g = byId(doc, n.in), steps = 0; g && steps < 50; g = byId(doc, g.in), steps++) if (g.folded !== undefined) top = g;
+  return top;
 }
-export const groupOf = (doc: Doc, o: Item) => (o.placed ? groupAt(doc, anchor(o)) : null);
+/** O grupo do ponto; com grupos sobrepostos vale o menor, que é o de dentro. */
+export function groupAt(doc: Doc, p: Point, skip?: Set<Node>): Group | null {
+  return doc.groups.filter((g) => inside(g, p) && !skip?.has(g) && !foldedOver(doc, g)).sort((a, b) => area(a) - area(b))[0] ?? null;
+}
+/**
+ * O grupo onde um item ou outro grupo está. Vale o lugar no quadro: um item pertence ao grupo embaixo dele, e um
+ * grupo, ao que o contém por inteiro. `in` só decide quando está preenchido (vazio: em nenhum).
+ */
+export function groupOf(doc: Doc, n: Node): Group | null {
+  if (!isGroup(n) && !n.placed) return null;
+  const kept = byId(doc, n.in);
+  if (kept) return kept;
+  if (n.in === "") return null;
+  if (!isGroup(n)) return groupAt(doc, anchor(n));
+  return doc.groups.filter((g) => g !== n && g.folded === undefined && area(g) > area(n) && n.x >= g.x && n.y >= g.y && n.x + n.w <= g.x + g.w && n.y + n.h <= g.y + g.h && !foldedOver(doc, g))
+    .sort((a, b) => area(a) - area(b))[0] ?? null;
+}
 /** Itens de cada grupo, numa passada só. */
 export function byGroup(doc: Doc): Map<string, Item[]> {
   const out = new Map<string, Item[]>(doc.groups.map((g) => [g.id, []]));
@@ -194,18 +224,62 @@ export function byGroup(doc: Doc): Map<string, Item[]> {
   return out;
 }
 export const membersOf = (doc: Doc, g: Group) => doc.items.filter((o) => groupOf(doc, o)?.id === g.id);
+/** Os grupos de dentro de cada grupo. Os que não estão em nenhum ficam na chave vazia. */
+export function groupTree(doc: Doc): Map<string, Group[]> {
+  const out = new Map<string, Group[]>([["", []], ...doc.groups.map((g): [string, Group[]] => [g.id, []])]);
+  for (const g of doc.groups) out.get(groupOf(doc, g)?.id ?? "")!.push(g);
+  return out;
+}
+/** "Curso › Aula 1": o nome com os grupos em volta. */
+export function pathOf(doc: Doc, g: Group): string {
+  const up = groupOf(doc, g);
+  return `${up ? `${pathOf(doc, up)} › ` : ""}${g.name || "Sem nome"}`;
+}
+/** Tudo que está num grupo, em qualquer profundidade. */
+export function contentsOf(doc: Doc, g: Group): Node[] {
+  const items = byGroup(doc), tree = groupTree(doc);
+  const all = (id: string): Node[] => [...items.get(id)!, ...tree.get(id)!.flatMap((k) => [k, ...all(k.id)])];
+  return all(g.id);
+}
+/** Anota em cada um o grupo onde está agora, para mexer nas posições sem ninguém trocar de grupo. */
+export function hold(doc: Doc) {
+  const now = [...doc.groups, ...doc.items].map((n) => [n, groupOf(doc, n)?.id] as const);
+  for (const [n, id] of now) {
+    // Um desenho num grupo à vista acompanha o que está embaixo dele, não o grupo.
+    if (id && !isGroup(n) && n.type === "stroke" && !n.in) continue;
+    n.in = id ?? "";
+  }
+}
+/** Minimiza ou abre. Quem arruma o quadro depois (tidy.ts) cuida das posições. */
+export function toggleFold(doc: Doc, g: Group) {
+  const inner = contentsOf(doc, g), strokes = inner.filter((n) => !isGroup(n) && n.type === "stroke").map((n) => [n, groupOf(doc, n)!.id] as const);
+  hold(doc);
+  if (g.folded === undefined) {
+    for (const [n, id] of strokes) n.in = id;
+    // O espaço que ele ocupava sai também dos grupos em volta, que nunca ficam menores que o conteúdo.
+    for (let up = groupOf(doc, g); up; up = groupOf(doc, up)) if (up.folded === undefined) up.h = Math.max(110, up.h - (g.h - GROUP_HEAD));
+    g.folded = g.h;
+    g.h = GROUP_HEAD;
+  } else {
+    g.back = g.folded;
+    delete g.folded;
+    // À vista de novo, um desenho volta a acompanhar o que está embaixo dele.
+    for (const [n] of strokes) if (!foldedOver(doc, n)) delete n.in;
+  }
+}
+
 export const count = (n: number) => `${n} ${n === 1 ? "item" : "itens"}`;
 
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
 type HeightOf = (o: Item, w: number) => number;
-function boxes(doc: Doc, height: HeightOf, withGroups: boolean): Box[] {
-  return [...doc.items.filter((o) => o.placed && o.type !== "stroke").map((o) => ({ x: o.x, y: o.y, w: o.w, h: height(o, o.w) })), ...(withGroups ? doc.groups : [])];
+function boxes(doc: Doc, height: HeightOf): Box[] {
+  return [...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke").map((o) => ({ x: o.x, y: o.y, w: o.w, h: height(o, o.w) })), ...doc.groups.filter((g) => !g.in)];
 }
-export const isFree = (doc: Doc, box: Box, height: HeightOf = heightOf) => !boxes(doc, height, true).some((t) => overlaps(box, t));
+export const isFree = (doc: Doc, box: Box, height: HeightOf = heightOf) => !boxes(doc, height).some((t) => overlaps(box, t));
 
 /** Primeiro espaço livre a partir de um ponto, andando em linhas. */
 export function freeSpot(doc: Doc, w: number, h: number, from: Point, height: HeightOf = heightOf): Point {
-  const taken = boxes(doc, height, true);
+  const taken = boxes(doc, height);
   for (let row = 0; row < 200; row++) {
     for (let col = 0; col < 5; col++) {
       const box = { x: from.x + col * (CARD_W + 20), y: from.y + row * 60, w, h };
@@ -215,22 +289,11 @@ export function freeSpot(doc: Doc, w: number, h: number, from: Point, height: He
   return from;
 }
 
-/** Põe o item num espaço livre dentro do grupo, que cresce para baixo se estiver cheio. */
-export function placeInGroup(doc: Doc, o: Item, g: Group, height: HeightOf = heightOf) {
-  o.placed = false; // o lugar antigo dele não conta como ocupado
-  const pad = 17, cols = Math.max(1, Math.round((g.w + 20) / (CARD_W + 20)));
-  if (o.type !== "stroke") o.w = Math.floor((g.w - pad * 2 - GAP * (cols - 1)) / cols);
-  delete o.rot;
-  const h = height(o, o.w), taken = boxes(doc, height, false);
-  for (let y = g.y + GROUP_HEAD; ; y += 10) {
-    for (let c = 0; c < cols; c++) {
-      const box = { x: g.x + pad + c * (o.w + GAP), y, w: o.w, h };
-      if (taken.some((t) => overlaps({ ...box, w: box.w - 2 }, { ...t, w: t.w - 2 }))) continue;
-      Object.assign(o, { x: Math.round(box.x), y: Math.round(box.y), placed: true });
-      g.h = Math.max(g.h, box.y + h + pad - g.y);
-      return;
-    }
-  }
+/** Põe um item ou grupo no fim de um grupo. O lugar exato sai das colunas (tidy.ts), que se refazem a cada mudança. */
+export function placeInGroup(doc: Doc, n: Node, g: Group) {
+  const others = [...doc.items, ...doc.groups].filter((o) => o !== n && groupOf(doc, o) === g);
+  Object.assign(n, { in: g.id, x: g.x + 17, y: Math.max(g.y + GROUP_HEAD, ...others.map((o) => o.y)) + 1 });
+  if (!isGroup(n)) { n.placed = true; delete n.rot; }
 }
 
 /** Dia local, como "2026-12-22". */

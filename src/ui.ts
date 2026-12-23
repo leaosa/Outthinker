@@ -42,6 +42,8 @@ export interface Ui {
   copy(item: Item): void;
   /** Muda a ordem de empilhar. */
   stack(item: Item, front: boolean): void;
+  /** Minimiza ou abre um grupo. */
+  fold(id: string): void;
   toggleGif(id: string): void;
   toggleAuto(): void;
   /** Leva "Para organizar" para o quadro, já em grupos e colunas. */

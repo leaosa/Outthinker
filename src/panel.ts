@@ -2,7 +2,7 @@
 import { metaOf, mini, picture, playButton } from "./card";
 import { button, el, iconButton } from "./dom";
 import { icon } from "./icons";
-import { clock, groupColor, groupOf, kindOf, matches, newest, titleOf, wordsOf, type Item, type Page, type Picture, type Video } from "./model";
+import { clock, groupColor, groupOf, kindOf, matches, newest, pathOf, titleOf, wordsOf, type Item, type Page, type Picture, type Video } from "./model";
 import { bindText, itemById, type Ui } from "./ui";
 
 const PAGE = 40;
@@ -92,7 +92,7 @@ export function places(ui: Ui, o: Item): HTMLElement {
     b.style.setProperty("--ink", ink);
     return b;
   };
-  const box = el("div", "places", ...ui.store.doc.groups.map((g) => place(g.id, g.name || "Sem nome", groupColor(g))), place("solto", "Solto no quadro", plain), place("", "Para organizar", plain));
+  const box = el("div", "places", ...ui.store.doc.groups.map((g) => place(g.id, pathOf(ui.store.doc, g), groupColor(g))), place("solto", "Solto no quadro", plain), place("", "Para organizar", plain));
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", "Onde fica");
   return el("div", "field", el("h5", "", "Onde fica"), box);

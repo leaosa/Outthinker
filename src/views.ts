@@ -1,7 +1,8 @@
 /** O quadro em coluna, para o celular: grupos primeiro, depois o que está solto, dia a dia. */
 import { card } from "./card";
 import { button, el } from "./dom";
-import { byGroup, count, dayLabel, dayOf, freeSpot, groupColor, GROUP_W, matches, newest, newId, nextColor, wordsOf, type Item } from "./model";
+import { icon } from "./icons";
+import { byGroup, contentsOf, count, dayLabel, dayOf, freeSpot, groupColor, groupTree, GROUP_W, isGroup, matches, newest, newId, nextColor, wordsOf, type Group, type Item } from "./model";
 import { inboxCells, inboxOf, placeAllButton } from "./panel";
 import { byReading } from "./tidy";
 import type { Ui } from "./ui";
@@ -39,14 +40,22 @@ let naming = false;
 export function grid(ui: Ui): HTMLElement {
   const { doc } = ui.store;
   const fits = (list: Item[]) => (ui.query ? list.filter((o) => matches(ui.query, wordsOf(o))) : list);
-  const members = byGroup(doc), grouped = new Set([...members.values()].flat());
-  const shelves = doc.groups.map((g) => {
-    const items = fits(byReading(members.get(g.id)!));
-    if (ui.query && !items.length) return null;
-    const s = el("section", "shelf", el("header", "", el("h3", "", g.name || "Sem nome"), el("small", "", count(items.length))), items.length > 0 && pins(ui, items));
+  const members = byGroup(doc), tree = groupTree(doc), grouped = new Set([...members.values()].flat());
+  /** Um grupo com os de dentro. Com uma busca, abre mesmo o que está minimizado. */
+  const shelf = (g: Group): HTMLElement | null => {
+    const items = fits(byReading(members.get(g.id)!)), inner = byReading(tree.get(g.id)!).map(shelf).filter((n) => n !== null);
+    if (ui.query && !items.length && !inner.length) return null;
+    const open = g.folded === undefined || !!ui.query, all = contentsOf(doc, g).filter((n) => !isGroup(n)).length;
+    const fold = button("", () => ui.fold(g.id), "fold");
+    fold.append(icon("down"));
+    fold.setAttribute("aria-label", `${open ? "Minimizar" : "Abrir"} ${g.name || "grupo"}`);
+    fold.setAttribute("aria-expanded", String(open));
+    const head = el("header", "", fold, el("h3", "", g.name || "Sem nome"), el("small", "", ui.query ? count(items.length) : count(all)));
+    const s = el("section", "shelf" + (open ? "" : " folded"), head, open && items.length > 0 && pins(ui, items), ...(open ? inner : []));
     [s.style.background, s.style.color] = groupColor(g);
     return s;
-  });
+  };
+  const shelves = tree.get("")!.map(shelf);
   const loose = newest(fits(doc.items.filter((o) => o.placed && !grouped.has(o))));
   const byDay = new Map<string, Item[]>();
   for (const o of loose.slice(0, shown)) {

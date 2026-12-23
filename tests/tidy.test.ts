@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyDoc, groupOf, membersOf, newNote, newStroke, newVideo, type Doc, type Item } from "../src/model";
+import { emptyDoc, contentsOf, groupOf, membersOf, newNote, newStroke, newVideo, placeInGroup, toggleFold, type Doc, type Item } from "../src/model";
 import { tidy, tidyInside, type Height } from "../src/tidy";
 
 const height: Height = (o, w) => (o.type === "video" ? (w * 9) / 16 + 70 + o.why.length : o.type === "note" ? 50 + o.text.length : 80);
@@ -98,7 +98,8 @@ describe("só dentro dos grupos", () => {
     const d = emptyDoc(), items = ["a", "b", "c"].map((id, i) => card(id, 17 + (i % 2) * 220, 47 + (i >> 1) * 210)), below = { id: "h", name: "", color: "azul", x: 0, y: 500, w: 460, h: 200 };
     d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w: 220, h: 300 }, below);
     d.items.push(...items, card("z", 17, 547));
-    tidyInside(d, height, new Map([["g", items], ["h", [d.items[3]]]]));
+    for (const o of items) o.in = "g"; // como a borda arrastada deixa
+    tidyInside(d, height);
     expect(items.map((o) => o.x)).toEqual([17, 17, 17]);
     expect([membersOf(d, d.groups[0]).length, membersOf(d, below).length]).toEqual([3, 1]);
     expect(below.y).toBe(d.groups[0].h + 20);
@@ -114,4 +115,91 @@ describe("só dentro dos grupos", () => {
     expect(under.y).toBe(g.y + g.h + 20);
     expect([under.x, aside.x, aside.y]).toEqual([20, 600, 320]);
   });
+});
+
+describe("grupo dentro de grupo", () => {
+  /** Oito grupos aninhados ao acaso, com cartões em todos. */
+  function nest(seed: number): Doc {
+    let s = seed;
+    const rnd = (n: number) => (s = (s * 48271) % 2147483647) % n, d = emptyDoc();
+    for (let i = 0; i < 8; i++) {
+      const g = { id: `g${i}`, name: "", color: "roxo", x: i * 1500, y: 0, w: [220, 460, 700][rnd(3)], h: 140 };
+      d.groups.push(g);
+      if (i && rnd(3)) placeInGroup(d, g, d.groups[rnd(i)]);
+    }
+    for (let i = 0; i < 24; i++) { const o = newVideo(`v${i}`.padEnd(11, "x"), { id: `v${i}`, why: "x".repeat(rnd(120)) }); d.items.push(o); placeInGroup(d, o, d.groups[rnd(8)]); }
+    d.items.push(newNote({ id: "solta", text: "oi", placed: true, x: -400, y: 50 }));
+    return d;
+  }
+  const homes = (d: Doc) => Object.fromEntries([...d.groups, ...d.items].map((n) => [n.id, groupOf(d, n)?.id ?? ""]));
+  const same = (d: Doc) => d.groups.map((g) => [...d.groups.filter((o) => groupOf(d, o) === g), ...membersOf(d, g).map(box)].map(({ x, y, w, h }) => ({ x, y, w, h })));
+  const arrange = { "no automático": (d: Doc) => tidy(d, height), "só por dentro": (d: Doc) => tidyInside(d, height) };
+
+  describe.each(Object.entries(arrange))("%s", (_, run) => {
+    it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])("árvore %i: cada um fica no seu grupo, cabe nele, nada se sobrepõe, e repetir não muda nada", (seed) => {
+      const d = nest(seed), before = homes(d);
+      run(d);
+      expect([...d.groups, ...d.items].filter((n) => n.in !== undefined)).toEqual([]);
+      expect(homes(d)).toEqual(before);
+      expect(same(d).every(apart)).toBe(true);
+      expect(apart(d.groups.filter((g) => !groupOf(d, g)))).toBe(true);
+      for (const o of d.items.filter((o) => groupOf(d, o))) { const g = groupOf(d, o)!, b = box(o); expect(b.x >= g.x && b.x + b.w <= g.x + g.w && b.y + b.h <= g.y + g.h).toBe(true); }
+      const once = JSON.stringify(d);
+      run(d);
+      expect(JSON.stringify(d)).toBe(once);
+    });
+
+    it.each([1, 2, 3, 4, 5, 6])("árvore %i: minimizar esconde o que está dentro, e abrir devolve tudo", (seed) => {
+      const d = nest(seed), before = homes(d), g = d.groups.find((g) => !groupOf(d, g) && d.groups.some((o) => groupOf(d, o) === g)) ?? d.groups[0];
+      run(d);
+      const inner = contentsOf(d, g).map((n) => n.id).sort(), child = d.groups.find((o) => groupOf(d, o) === g);
+      if (child) { toggleFold(d, child); run(d); }
+      toggleFold(d, g);
+      run(d);
+      expect(g.h).toBe(47);
+      expect([...d.groups, ...d.items].filter((n) => n.in).map((n) => n.id).sort()).toEqual(inner);
+      expect(homes(d)).toEqual(before);
+      // Sobrevive a salvar, a mudar de lugar e a receber mais um cartão.
+      const e = JSON.parse(JSON.stringify(d)) as Doc, again = e.groups.find((o) => o.id === g.id)!;
+      for (const n of [again, ...contentsOf(e, again)]) { n.x += 90000; n.y += 40; }
+      e.items.push(newNote({ id: "nova", text: "oi", placed: true, x: again.x + 60, y: again.y + 5, w: 100 }));
+      run(e);
+      expect(homes(e).nova).toBe(g.id);
+      toggleFold(e, again);
+      run(e);
+      if (child) { toggleFold(e, e.groups.find((o) => o.id === child.id)!); run(e); }
+      expect([...e.groups, ...e.items].filter((n) => n.in !== undefined)).toEqual([]);
+      expect(homes(e)).toEqual({ ...before, nova: g.id });
+      expect(same(e).every(apart)).toBe(true);
+    });
+  });
+
+  it("abrir de novo empurra o que ocupou o lugar", () => {
+    const d = emptyDoc(), g = { id: "g", name: "", color: "roxo", x: 0, y: 0, w: 460, h: 400 };
+    d.groups.push(g);
+    toggleFold(d, g);
+    tidyInside(d, height);
+    const o = newNote({ text: "oi", placed: true, x: 30, y: 120 });
+    d.items.push(o);
+    tidyInside(d, height);
+    expect(o.y).toBe(120);
+    toggleFold(d, g);
+    tidyInside(d, height);
+    expect([g.h, o.y, groupOf(d, o)]).toEqual([400, 420, null]);
+  });
+});
+
+it("minimizar um grupo de dentro não deixa um vazio no de fora", () => {
+  const d = emptyDoc(), group = (id: string) => ({ id, name: "", color: "roxo", x: 0, y: 0, w: 460, h: 200 });
+  d.groups.push(group("fora"), group("dentro"));
+  placeInGroup(d, d.groups[1], d.groups[0]);
+  for (let i = 0; i < 8; i++) { const v = newVideo(`v${i}`.padEnd(11, "x")); d.items.push(v); placeInGroup(d, v, d.groups[1]); }
+  tidyInside(d, height);
+  const [out, inner] = d.groups, was = { out: out.h, inner: inner.h };
+  toggleFold(d, inner);
+  tidyInside(d, height);
+  expect(was.out - out.h).toBe(Math.min(was.inner - 47, was.out - 111));
+  toggleFold(d, inner);
+  tidyInside(d, height);
+  expect([out.h, inner.h]).toEqual([was.out, was.inner]);
 });

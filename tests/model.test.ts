@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkDoc, clock, CARD_W, dayLabel, emptyDoc, freeSpot, groupOf, heightOf, isFree, matches, membersOf, newNote, newPage, newStroke, newVideo, parseDoc, placeInGroup, readTakeout, titleOf, wordsOf } from "../src/model";
+import { tidyInside } from "../src/tidy";
 
 const group = (id: string, x = 0, y = 0, w = 460, h = 300) => ({ id, name: id, color: "roxo", x, y, w, h });
 
@@ -27,10 +28,11 @@ describe("grupos", () => {
     note.placed = false;
     expect(groupOf(d, note)).toBeNull();
   });
-  it("pôr no grupo não sobrepõe nada e faz o grupo crescer", () => {
+  it("pôr no grupo e arrumar não sobrepõe nada e faz o grupo crescer", () => {
     const d = emptyDoc();
     d.groups.push(group("g"));
     for (let i = 0; i < 9; i++) { const v = newVideo("aaaaaaaaaa" + i, { title: `Vídeo ${i}` }); d.items.push(v); placeInGroup(d, v, d.groups[0]); }
+    tidyInside(d, heightOf);
     const all = membersOf(d, d.groups[0]);
     expect(all).toHaveLength(9);
     for (const a of all) {

@@ -23,6 +23,8 @@ Roda no **Windows**, no **Linux** e no **Android**. Sem conta, sem servidor: os 
   descrição e imagem; vídeos ganham capa e canal.
 - **Sugere o grupo.** O que chega espera em *Para organizar*, com uma sugestão feita no próprio aparelho, pelas
   palavras, pelo canal e pelo site. Nada sai do lugar sem você pedir.
+- **Grupos dentro de grupos.** Solte um grupo em cima de outro e ele se encaixa nas colunas. Minimize o que não está
+  usando: só o nome fica à vista.
 - **Organiza sozinho, se você quiser.** O botão *Organizar* separa tudo em poucas categorias largas (Arte, Música,
   Vida e viagem...), arruma em colunas e mantém assim.
 - **Nada do seu quadro sai do aparelho.** As categorias são escolhidas por um dicionário de sentidos em português e
