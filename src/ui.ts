@@ -16,6 +16,8 @@ export interface Ui {
   free: boolean;
   query: string;
   selected: Selected | null;
+  /** Vários cartões e grupos selecionados com Ctrl. Com menos de dois fica vazio e vale `selected`. */
+  picked: Set<string>;
   /** Item do quadro com os detalhes abertos no painel. */
   detail: string | null;
   /** Nota com o texto em edição. */
@@ -28,6 +30,11 @@ export interface Ui {
   refresh(): void;
   select(kind: Selected["kind"], id: string): void;
   deselect(): void;
+  /** Troca a seleção por estes. O que está dentro de um grupo selecionado já vai com ele. */
+  pick(ids: Iterable<string>): void;
+  removePicked(): void;
+  /** Junta o que está selecionado num grupo novo. */
+  groupPicked(): void;
   setTool(tool: Tool): void;
   addNote(): void;
   /** Texto novo, ou o editor de um que já existe. */

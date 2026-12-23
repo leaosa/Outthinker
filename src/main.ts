@@ -10,7 +10,7 @@ import { TextEditor } from "./editor";
 import { icon } from "./icons";
 import { decodeDataUrl, isVideoFile, mediaUrl, readMedia, saveMedia } from "./media";
 import { BoardMenu } from "./menu";
-import { boardName, CARD_W, count, freeSpot, fold, groupOf, hostOf, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, titleOf, toggleFold, wordsOf, type Doc, type Item } from "./model";
+import { boardName, CARD_W, contentsOf, count, freeSpot, fold, groupOf, hostOf, isGroup, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, titleOf, toggleFold, wordsOf, type Doc, type Item, type Node } from "./model";
 import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
 import { ALL_MAX, details, inbox, inboxOf } from "./panel";
 import { Popup, shortcuts, type Entry } from "./popup";
@@ -20,7 +20,7 @@ import { GRIDS, setting, settings, type Grid } from "./settings";
 import { Sketch } from "./sketch";
 import { Store } from "./store";
 import { categories, isOwnName, learnFooters, suggest } from "./suggest";
-import { landing, tidy, tidyInside } from "./tidy";
+import { byReading, landing, tidy, tidyInside } from "./tidy";
 import { setupTitlebar } from "./titlebar";
 import { createNote, itemById, type Point, type Tool, type Ui } from "./ui";
 import { checkForUpdate } from "./updates";
@@ -50,14 +50,45 @@ const ui: Ui = {
   free: false,
   query: "",
   selected: null,
+  picked: new Set(),
   detail: null,
   editing: null,
   hints: new Map(),
   height: () => 0,
   refresh,
-  select(kind, id) { ui.selected = { kind, id }; if (ui.detail !== id) ui.detail = null; refresh(); },
-  deselect() { if (ui.selected) { ui.selected = null; ui.detail = null; refresh(); } },
-  setTool(tool) { ui.tool = tool; if (tool !== "select") ui.selected = null; refresh(); },
+  select(kind, id) { ui.picked.clear(); ui.selected = { kind, id }; if (ui.detail !== id) ui.detail = null; refresh(); },
+  deselect() { if (ui.selected || ui.picked.size) { ui.selected = null; ui.picked.clear(); ui.detail = null; refresh(); } },
+  pick(ids) {
+    const want = new Set(ids), { doc } = store, all: Node[] = [...doc.groups, ...doc.items.filter((o) => o.placed)];
+    const inner = new Set(doc.groups.filter((g) => want.has(g.id)).flatMap((g) => contentsOf(doc, g)));
+    const list = all.filter((n) => want.has(n.id) && !inner.has(n));
+    ui.picked = new Set(list.length > 1 ? list.map((n) => n.id) : []);
+    ui.selected = list.length === 1 ? { kind: isGroup(list[0]) ? "group" : "item", id: list[0].id } : null;
+    ui.detail = null;
+    refresh();
+  },
+  removePicked() {
+    const ids = [...ui.picked];
+    ui.picked.clear();
+    store.change((d) => ids.forEach((id) => drop(d, id)));
+    say(`${ids.length} apagados.`, "Desfazer", store.undo);
+  },
+  groupPicked() {
+    const { doc } = store, list = byReading<Node>([...doc.groups, ...doc.items].filter((n) => ui.picked.has(n.id)));
+    if (list.length < 2) return;
+    // Todos no mesmo grupo: o novo nasce dentro dele. Senão, nasce solto, no primeiro espaço livre perto deles.
+    const homes = new Set(list.map((n) => groupOf(doc, n))), home = homes.size === 1 ? [...homes][0] : null;
+    const w = Math.max(widthFor(list.length), ...list.map((n) => (isGroup(n) ? n.w + 34 : 0)));
+    const tall = list.reduce((s, n) => s + (isGroup(n) ? n.h * 2 : ui.height(n, CARD_W)) + 14, 0) / Math.max(1, Math.round(w / (CARD_W + 20)));
+    const from = { x: Math.min(...list.map((n) => n.x)), y: Math.min(...list.map((n) => n.y)) };
+    const rest = { ...doc, groups: doc.groups.filter((g) => !list.includes(g)), items: doc.items.filter((o) => !list.includes(o) && !list.some((n) => isGroup(n) && contentsOf(doc, n).includes(o))) };
+    ui.picked.clear();
+    board.addGroup({ ...(home ? from : freeSpot(rest, w, tall + 64, from, ui.height)), w, h: 140 }, (d, g) => {
+      g.in = home?.id ?? "";
+      for (const n of list) placeInGroup(d, n, g);
+    });
+  },
+  setTool(tool) { ui.tool = tool; if (tool !== "select") { ui.selected = null; ui.picked.clear(); } refresh(); },
   addNote() {
     if (watch.open) return;
     createNote(ui, spotFor(CARD_W, 90));
@@ -93,17 +124,9 @@ const ui: Ui = {
     if (onBoard()) afterRender = () => { const o = itemById(ui, item.id); if (o) board.reveal(o); };
   },
   unplace(item) { patch(item.id, (o) => (o.placed = false)); },
-  remove(kind, id) {
+  remove(_, id) {
     if (ui.selected?.id === id) ui.selected = null;
-    store.change((d) => {
-      const g = kind === "group" && d.groups.find((o) => o.id === id);
-      if (g) {
-        if (g.folded !== undefined) toggleFold(d, g); // o que estava nele volta a aparecer
-        d.groups = d.groups.filter((o) => o !== g);
-        for (const n of [...d.groups, ...d.items]) if (n.in === id) { if (g.in) n.in = g.in; else delete n.in; }
-      }
-      else d.items = d.items.filter((o) => o.id !== id);
-    });
+    store.change((d) => drop(d, id));
     say("Apagado.", "Desfazer", store.undo);
   },
   copy: (item) => void copyItem(item),
@@ -249,6 +272,14 @@ function unsorted(): boolean {
 }
 
 /** No automático, o que chega sem grupo entra antes de tudo que está solto. */
+/** Tira do quadro. O que estava num grupo apagado fica. */
+function drop(d: Doc, id: string) {
+  const g = d.groups.find((o) => o.id === id);
+  if (!g) { d.items = d.items.filter((o) => o.id !== id); return; }
+  if (g.folded !== undefined) toggleFold(d, g); // o que estava nele volta a aparecer
+  d.groups = d.groups.filter((o) => o !== g);
+  for (const n of [...d.groups, ...d.items]) if (n.in === id) { if (g.in) n.in = g.in; else delete n.in; }
+}
 const toTop = (list: Item[]) => list.forEach((o, i) => Object.assign(o, { x: i, y: -1e6, placed: true }));
 
 // ---- títulos e prévias, no máximo 4 pedidos por vez ----
@@ -594,6 +625,11 @@ function boardEntries(): Entry[] {
 function showMenu(at: Point, item: Item | null) {
   popup.show(at, ui.compact, () => {
     const now = item && itemById(ui, item.id);
+    if (now && ui.picked.has(now.id)) return [
+      { title: `${ui.picked.size} selecionados` },
+      { icon: "group", text: "Juntar num grupo", key: "Ctrl+G", run: ui.groupPicked },
+      { icon: "trash", text: "Apagar", key: "Delete", danger: true, run: ui.removePicked },
+    ];
     return now ? itemMenu(now) : boardEntries().filter((e) => !ui.compact || !e || !("text" in e) || !/Barra|Painel|Atalhos/.test(e.text));
   });
 }
@@ -755,8 +791,11 @@ window.addEventListener("keydown", (e) => {
   if (mod && e.shiftKey && key === "arrowup" && item) return stop(() => ui.stack(item, true));
   if (mod && e.shiftKey && key === "arrowdown" && item) return stop(() => ui.stack(item, false));
   if (mod && key === "c" && item && !getSelection()?.toString()) return stop(() => ui.copy(item));
+  if (mod && key === "a" && onBoard()) return stop(() => ui.pick([...store.doc.groups, ...store.doc.items].map((n) => n.id)));
+  if (mod && key === "g" && ui.picked.size) return stop(ui.groupPicked);
   if (mod || e.altKey) return;
   if (key === "escape") return ui.tool !== "select" ? ui.setTool("select") : ui.deselect();
+  if ((key === "delete" || key === "backspace") && ui.picked.size) return ui.removePicked();
   if ((key === "delete" || key === "backspace") && ui.selected) return ui.remove(ui.selected.kind, ui.selected.id);
   if (key.startsWith("arrow") && item?.placed && !store.doc.auto && (item.type === "stroke" || !groupOf(store.doc, item)) && onBoard()) {
     const n = e.shiftKey ? settings.gridSize : 2, d = { arrowup: [0, -n], arrowdown: [0, n], arrowleft: [-n, 0], arrowright: [n, 0] }[key];

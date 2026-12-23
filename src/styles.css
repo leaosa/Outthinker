@@ -215,6 +215,10 @@ img.loading { opacity: 0; }
 .actions-bar { position: absolute; left: 0; top: 0; z-index: 7; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 13px; cursor: default; animation: pop 0.16s var(--ease); transition: opacity 0.12s; }
 .actions-bar.away { opacity: 0; }
 .actions-bar input { width: 150px; min-width: 0; height: 34px; margin: 1px 4px 1px 1px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.actions-bar .tally { padding: 0 8px 0 10px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.picked { outline: calc(2px * var(--k)) solid var(--accent); outline-offset: calc(3px * var(--k)); border-radius: 14px; }
+.group.picked { border-radius: 22px; }
+.marquee { position: absolute; z-index: 8; border: calc(1.5px * var(--k)) solid var(--accent); border-radius: calc(6px * var(--k)); background: rgb(105 101 219 / 10%); pointer-events: none; }
 .actions-bar .swatches { padding: 0 6px; }
 .actions-bar .tool-button { width: 36px; height: 36px; }
 .danger, .tool-button.danger { color: #c02b2b; }
