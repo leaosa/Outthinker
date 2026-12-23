@@ -70,7 +70,7 @@ export class Popup {
 }
 
 const KEYS: [string, string][] = [
-  ["V", "Selecionar e mover"], ["T", "Texto"], ["D", "Desenho livre"], ["1 2 3", "Caneta, marcador, marca-texto"], ["[ ]", "Diminuir e aumentar o traço"],
+  ["V", "Selecionar"], ["M", "Mover o quadro (de novo para sair)"], ["T", "Texto"], ["D", "Desenho livre"], ["1 2 3", "Caneta, marcador, marca-texto"], ["[ ]", "Diminuir e aumentar o traço"],
   ["N", "Nota nova"], ["Q", "Quebra automática do texto"], ["O", "Organizar"], ["G", "Ímã de alinhamento"], ["Shift+G", "Grade: nenhuma, pontos, linhas"], ["L", "Prévia de links"],
   ["P", "Painel Para organizar"], ["Ctrl+clique", "Abrir o link no navegador"], ["Duplo clique", "Editar texto ou recortar imagem"], ["Esc", "Fechar ou soltar a seleção"],
   ["Ctrl+Z", "Desfazer"], ["Ctrl+Shift+Z", "Refazer"], ["Ctrl+C", "Copiar o item"], ["Ctrl+V", "Colar no quadro"], ["Delete", "Apagar o item"],

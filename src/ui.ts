@@ -3,7 +3,7 @@ import { el } from "./dom";
 import { newNote, type Group, type Item, type Note, type Video } from "./model";
 import type { Store } from "./store";
 
-export type Tool = "select" | "text" | "draw" | "group";
+export type Tool = "select" | "move" | "text" | "draw" | "group";
 export interface Point { x: number; y: number }
 export type Selected = { kind: "group" | "item"; id: string };
 

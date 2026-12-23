@@ -5,6 +5,7 @@ import { still } from "./fly";
 import { icon } from "./icons";
 import { inkNode, inkPath, svg } from "./ink";
 import { byGroup, CARD_W, count, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, isFree, matches, membersOf, newId, newStroke, nextColor, NOTE_COLORS, titleOf, wordsOf, type Box, type Group, type Ink, type Item } from "./model";
+import { tidyInside } from "./tidy";
 import { setting, settings } from "./settings";
 import { bindText, itemById, type Point, type Selected, type Ui } from "./ui";
 
@@ -316,6 +317,8 @@ export class Board {
     }
     this.bar.hidden = !this.bar.childElementCount;
     this.frame.dataset.kind = g ? "group" : o?.type === "stroke" ? "stroke" : "item";
+    // Dentro de um grupo, o lugar e a largura do cartão são do grupo.
+    this.frame.classList.toggle("fixed", !!o && o.type !== "stroke" && !!groupOf(doc, o));
     this.placeBar();
   }
 
@@ -376,7 +379,7 @@ export class Board {
 
   private begin(e: PointerEvent, target: Element): Gesture {
     const { ui } = this, at = this.toWorld(this.start);
-    if (e.button === 1 || this.space) return this.panning();
+    if (e.button === 1 || this.space || ui.tool === "move") return this.panning();
     if (ui.tool === "draw") return this.drawing(at, e);
     if (ui.tool === "group") return this.grouping(at);
     const knob = target.closest<HTMLElement>("[data-knob]")?.dataset.knob;
@@ -426,7 +429,7 @@ export class Board {
       move: (p, e) => {
         lift();
         let dx = (p.x - this.start.x) / doc.view.scale, dy = (p.y - this.start.y) / doc.view.scale;
-        if (settings.snap && !e.altKey && !(own as Item).rot && !doc.auto) {
+        if (settings.snap && !e.altKey && !(own as Item).rot && !doc.auto && !(kind === "item" && over)) {
           const s = this.snap({ ...box, x: from[0].x + dx, y: from[0].y + dy }, lines);
           dx += s.x;
           dy += s.y;
@@ -507,6 +510,8 @@ export class Board {
     // O canto oposto fica parado, mesmo com o item girado.
     const corner = (w: number, h: number, c: Point) => { const px = left ? w / 2 : -w / 2, py = top ? h / 2 : -h / 2; return { x: c.x + px * cos - py * sin, y: c.y + px * sin + py * cos }; };
     const fixed = corner(box.w, box.h, { x: box.x + box.w / 2, y: box.y + box.h / 2 });
+    const sized = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined;
+    const members = sized ? membersOf(store.doc, sized) : [];
     return {
       move: (p) => {
         const { scale } = store.doc.view, dx = (p.x - this.start.x) / scale, dy = (p.y - this.start.y) / scale;
@@ -528,7 +533,15 @@ export class Board {
         }
         this.placeBar();
       },
-      end: () => store.commit(before),
+      end: () => {
+        // Encolher o grupo rearruma o que está nele, em vez de deixar cartões para fora.
+        if (sized) {
+          const all = byGroup(store.doc);
+          all.forEach((list, id) => all.set(id, id === sized.id ? [...new Set([...list, ...members])] : list.filter((o) => !members.includes(o))));
+          tidyInside(store.doc, ui.height, all);
+        }
+        store.commit(before);
+      },
     };
   }
 

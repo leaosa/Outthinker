@@ -20,7 +20,7 @@ import { GRIDS, setting, settings, type Grid } from "./settings";
 import { Sketch } from "./sketch";
 import { Store } from "./store";
 import { categories, isOwnName, learnFooters, suggest } from "./suggest";
-import { tidy } from "./tidy";
+import { tidy, tidyInside } from "./tidy";
 import { setupTitlebar } from "./titlebar";
 import { createNote, itemById, type Point, type Tool, type Ui } from "./ui";
 import { checkForUpdate } from "./updates";
@@ -112,7 +112,7 @@ const ui: Ui = {
   toggleAuto() {
     if (!store.doc.auto || unsorted()) return organize("Tudo em colunas. O que você mover se encaixa de novo.");
     store.change((d) => { d.auto = false; });
-    say("Agora cada coisa fica onde você soltar.", "Desfazer", store.undo);
+    say("O que está solto fica onde você soltar. Os grupos continuam arrumados por dentro.", "Desfazer", store.undo);
   },
   placeAll: () => organize(""),
   want,
@@ -120,7 +120,7 @@ const ui: Ui = {
   say,
 };
 ui.height = measurer(ui);
-store.tidy = (doc) => tidy(doc, ui.height, ui.compact ? 0.6 : 2.4);
+store.tidy = (doc) => (doc.auto ? tidy(doc, ui.height, ui.compact ? 0.6 : 2.4) : tidyInside(doc, ui.height));
 let afterRender: (() => void) | null = null;
 /** Chegou um título ou imagem: o cartão mudou de altura e as colunas precisam se ajustar. */
 let resized = false;
@@ -505,7 +505,7 @@ function renderTools() {
     tools.replaceChildren(el("div", "", iconButton("note", "Nota nova", ui.addNote), image, iconButton("plus", "Adicionar", plusMenu, "active plus"), iconButton("draw", "Desenhar", () => sketch.show()), iconButton("tidy", "Organizar em colunas", ui.toggleAuto, store.doc.auto ? "on" : "")));
   } else {
     tools.replaceChildren(
-      el("div", "", tool("select", "select", "Selecionar (V)"), tool("text", "text", "Texto (T)"), tool("draw", "draw", "Desenho livre (D)")),
+      el("div", "", tool("select", "select", "Selecionar (V)"), tool("move", "move", "Mover o quadro (M)"), tool("text", "text", "Texto (T)"), tool("draw", "draw", "Desenho livre (D)")),
       el("div", "", iconButton("note", "Nota (N)", ui.addNote), image, tool("group", "group", "Grupo: arraste no quadro")),
       el("div", "", undo, redo),
       ui.compact ? "" : el("div", "", iconButton("fit", "Ver o quadro inteiro (Shift+1)", board.fit)));
@@ -650,7 +650,7 @@ function render() {
   document.body.classList.toggle("no-titlebar", !settings.titlebar);
   const free = onBoard();
   document.body.classList.toggle("free", free);
-  if (resized && store.doc.auto) store.live(store.tidy);
+  if (resized) store.live(store.tidy);
   resized = false;
   ui.hints = new Map(inboxOf(ui).slice(0, 40).flatMap((o) => { const g = suggest(store.doc, o); return g ? [[o.id, g] as const] : []; }));
   renderName();
@@ -748,7 +748,7 @@ window.addEventListener("keydown", (e) => {
   if (mod || e.altKey) return;
   if (key === "escape") return ui.tool !== "select" ? ui.setTool("select") : ui.deselect();
   if ((key === "delete" || key === "backspace") && ui.selected) return ui.remove(ui.selected.kind, ui.selected.id);
-  if (key.startsWith("arrow") && item?.placed && !store.doc.auto && onBoard()) {
+  if (key.startsWith("arrow") && item?.placed && !store.doc.auto && (item.type === "stroke" || !groupOf(store.doc, item)) && onBoard()) {
     const n = e.shiftKey ? settings.gridSize : 2, d = { arrowup: [0, -n], arrowdown: [0, n], arrowleft: [-n, 0], arrowright: [n, 0] }[key];
     if (d) return stop(() => patch(item.id, (o) => { o.x += d[0]; o.y += d[1]; }));
   }
@@ -766,6 +766,7 @@ window.addEventListener("keydown", (e) => {
     if (key === "[" || key === "]") { setting({ size: Math.min(48, Math.max(1, settings.size + (key === "]" ? 1 : -1))) }); return renderOptions(); }
   }
   const tool = ({ v: "select", t: "text", d: "draw" } as Record<string, Tool>)[key];
+  if (key === "m") return stop(() => ui.setTool(ui.tool === "move" ? "select" : "move"));
   if (tool) stop(() => ui.setTool(tool));
 });
 

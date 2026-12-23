@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyDoc, groupOf, membersOf, newNote, newStroke, newVideo, type Doc, type Item } from "../src/model";
-import { tidy, type Height } from "../src/tidy";
+import { tidy, tidyInside, type Height } from "../src/tidy";
 
 const height: Height = (o, w) => (o.type === "video" ? (w * 9) / 16 + 70 + o.why.length : o.type === "note" ? 50 + o.text.length : 80);
 /** Quadro bagunçado, sempre o mesmo para a mesma semente. */
@@ -66,5 +66,52 @@ describe("organizar", () => {
     const once = JSON.stringify(d);
     tidy(d, height);
     expect(JSON.stringify(d)).toBe(once);
+  });
+});
+
+describe("só dentro dos grupos", () => {
+  const spread = (seed: number) => { const d = mess(seed); tidy(d, height); d.groups.forEach((g, i) => { for (const o of [g, ...membersOf(d, g)]) { o.x += i * 40; o.y += i * 900; } }); return d; };
+  it.each([1, 2, 3, 4, 5, 6])("quadro %i: arruma por dentro, não troca ninguém de grupo, e repetir não muda nada", (seed) => {
+    const d = spread(seed), g = d.groups[1];
+    membersOf(d, g).forEach((o, i) => { o.x += (i % 3) * 9; o.y += (i % 2) * 13; });
+    const who = () => d.groups.map((g) => membersOf(d, g).map((o) => o.id).sort()), before = who();
+    tidyInside(d, height);
+    expect(who()).toEqual(before);
+    expect(apart(boxes(d).filter((b) => membersOf(d, g).some((o) => o.id === b.id)))).toBe(true);
+    const once = JSON.stringify(d);
+    tidyInside(d, height);
+    expect(JSON.stringify(d)).toBe(once);
+  });
+
+  const card = (id: string, x: number, y: number) => newVideo(id.padEnd(11, "x"), { id, placed: true, x, y });
+  it("o que está solto e os outros grupos não saem do lugar", () => {
+    const d = emptyDoc(), a = card("a", 40, 200), b = card("b", 60, 390), loose = card("solto", 903, 77), note = newNote({ text: "oi", placed: true, x: 1207, y: 31, rot: 8 });
+    d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w: 460, h: 700 }, { id: "h", name: "", color: "azul", x: 0, y: 833, w: 301, h: 200 });
+    d.items.push(a, b, loose, note);
+    const still = structuredClone([d.groups, loose, note]);
+    tidyInside(d, height);
+    expect([d.groups, loose, note]).toEqual(still);
+    expect([a, b].map((o) => [o.x, o.y])).toEqual([[17, 47], [237, 47]]);
+  });
+
+  it("grupo estreitado refaz as colunas e continua com os mesmos cartões", () => {
+    const d = emptyDoc(), items = ["a", "b", "c"].map((id, i) => card(id, 17 + (i % 2) * 220, 47 + (i >> 1) * 210)), below = { id: "h", name: "", color: "azul", x: 0, y: 500, w: 460, h: 200 };
+    d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w: 220, h: 300 }, below);
+    d.items.push(...items, card("z", 17, 547));
+    tidyInside(d, height, new Map([["g", items], ["h", [d.items[3]]]]));
+    expect(items.map((o) => o.x)).toEqual([17, 17, 17]);
+    expect([membersOf(d, d.groups[0]).length, membersOf(d, below).length]).toEqual([3, 1]);
+    expect(below.y).toBe(d.groups[0].h + 20);
+  });
+
+  it("grupo que cresce empurra só o que ele cobriria, sem puxar para dentro", () => {
+    const d = emptyDoc(), under = card("embaixo", 20, 320), aside = card("lado", 600, 320);
+    d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w: 460, h: 300 });
+    d.items.push(...[0, 1, 2, 3, 4].map((i) => card(`v${i}`, 20 + (i % 2) * 200, 50 + i * 30)), under, aside);
+    tidyInside(d, height);
+    const [g] = d.groups;
+    expect(membersOf(d, g)).toHaveLength(5);
+    expect(under.y).toBe(g.y + g.h + 20);
+    expect([under.x, aside.x, aside.y]).toEqual([20, 600, 320]);
   });
 });

@@ -12,7 +12,7 @@ export class Store {
   savedAt: Date | null = null;
   /** Preenchido quando o arquivo não pôde ser lido ou salvo. */
   problem = "";
-  /** Arruma o quadro antes de guardar, quando ele está no automático. */
+  /** Arruma o quadro antes de guardar: ele todo no automático, ou só o interior dos grupos. */
   tidy: (doc: Doc) => void = () => {};
   private readOnly = false;
   /** Só grava se algo mudou: esconder o app antes de o quadro abrir não pode salvar um vazio por cima. */
@@ -106,7 +106,7 @@ export class Store {
 
   commit(before: string) {
     if (before !== this.mark()) {
-      if (this.doc.auto) this.tidy(this.doc);
+      this.tidy(this.doc);
       this.past.push(before);
       if (this.past.length > UNDO_LIMIT) this.past.shift();
       this.future = [];
