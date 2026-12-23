@@ -123,7 +123,8 @@ textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 2px
 
 .item { position: absolute; cursor: grab; }
 .item:active { cursor: grabbing; }
-.item.dragging { z-index: 5; }
+.group.dragging { z-index: 5; opacity: 0.92; }
+.item.dragging { z-index: 6; }
 .item .card, .item .note { transition: box-shadow 0.18s, transform 0.18s var(--ease); }
 .item.dragging .card, .item.dragging .note { box-shadow: 0 12px 28px rgb(0 0 0 / 20%); transform: scale(1.015); }
 .card { padding: 8px; background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 12%); color: #1e1e1e; }
@@ -202,6 +203,11 @@ img.loading { opacity: 0; }
 .frame[data-kind="group"] .turn, .frame.fixed .turn, .frame.fixed .knob, .board.auto .turn, .board.auto .frame:not([data-kind="stroke"]) .knob { display: none; }
 @media (pointer: coarse) { .knob::after { inset: -16px; } }
 .guides { position: absolute; z-index: 8; pointer-events: none; }
+/* Arrastando num grupo: os outros deslizam para abrir espaço. */
+.sorting > .item:not(.dragging), .sorting > .group:not(.dragging) { transition: left 0.2s var(--ease), top 0.2s var(--ease), height 0.2s var(--ease), box-shadow 0.16s; }
+.sorting .guides { z-index: 4; }
+.sorting .slot { visibility: hidden; }
+.landing { position: absolute; border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .guides i { position: absolute; background: #e64980; }
 .guides i.x { width: calc(1px * var(--k)); }
 .guides i.y { height: calc(1px * var(--k)); }

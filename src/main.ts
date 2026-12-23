@@ -20,7 +20,7 @@ import { GRIDS, setting, settings, type Grid } from "./settings";
 import { Sketch } from "./sketch";
 import { Store } from "./store";
 import { categories, isOwnName, learnFooters, suggest } from "./suggest";
-import { tidy, tidyInside } from "./tidy";
+import { landing, tidy, tidyInside } from "./tidy";
 import { setupTitlebar } from "./titlebar";
 import { createNote, itemById, type Point, type Tool, type Ui } from "./ui";
 import { checkForUpdate } from "./updates";
@@ -806,7 +806,12 @@ window.addEventListener("drop", (e) => {
   const target = e.target instanceof Element ? e.target : null, p = board.worldAt(e);
   const at = onBoard() && target?.closest(".board") ? { x: Math.round(p.x - CARD_W / 2), y: Math.round(p.y - 60) } : undefined;
   const own = data.getData("text/x-outthinker-item");
-  if (own) { if (at) store.change((d) => { const o = d.items.find((i) => i.id === own); if (o) { Object.assign(o, at, { placed: true }); toFront(d.items, o); } }); return; }
+  if (own) { if (at) store.change((d) => { const o = d.items.find((i) => i.id === own); if (o) {
+    Object.assign(o, at, { placed: true });
+    const g = groupOf(d, o);
+    if (g && g.folded === undefined) { const { x, y } = landing(d, { ...d, items: d.items.filter((i) => i !== o) }, o, g, ui.height); Object.assign(o, { x, y, in: g.id }); }
+    toFront(d.items, o);
+  } }); return; }
   const got = readTransfer(data);
   if (got.files.length) return void takeFiles(got.files);
   void add(got, at).then((ok) => { if (!ok) say("Não encontrei nada para guardar no que você soltou."); });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyDoc, contentsOf, groupOf, membersOf, newNote, newStroke, newVideo, placeInGroup, toggleFold, type Doc, type Item } from "../src/model";
-import { tidy, tidyInside, type Height } from "../src/tidy";
+import { landing, tidy, tidyInside, type Height } from "../src/tidy";
 
 const height: Height = (o, w) => (o.type === "video" ? (w * 9) / 16 + 70 + o.why.length : o.type === "note" ? 50 + o.text.length : 80);
 /** Quadro bagunçado, sempre o mesmo para a mesma semente. */
@@ -91,7 +91,7 @@ describe("só dentro dos grupos", () => {
     const still = structuredClone([d.groups, loose, note]);
     tidyInside(d, height);
     expect([d.groups, loose, note]).toEqual(still);
-    expect([a, b].map((o) => [o.x, o.y])).toEqual([[17, 47], [237, 47]]);
+    expect([a, b].map((o) => [o.x, o.y])).toEqual([[17, 47], [17, 247]]); // na coluna em que estavam
   });
 
   it("grupo estreitado refaz as colunas e continua com os mesmos cartões", () => {
@@ -202,4 +202,59 @@ it("minimizar um grupo de dentro não deixa um vazio no de fora", () => {
   toggleFold(d, inner);
   tidyInside(d, height);
   expect([out.h, inner.h]).toEqual([was.out, was.inner]);
+});
+
+describe("mexer à mão dentro de um grupo", () => {
+  /** Três colunas com quatro cartões cada: a0..a3, b0..b3, c0..c3. */
+  const board = () => {
+    const d = emptyDoc();
+    d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w: 700, h: 900 });
+    ["a", "b", "c"].forEach((k, c) => [0, 1, 2, 3].forEach((i) => d.items.push(newNote({ id: k + i, text: "x".repeat(((i * 7 + c * 3) % 5) * 30), x: 17 + c * 227, y: 47 + i * 200, placed: true }))));
+    tidyInside(d, height);
+    return d;
+  };
+  const cols = (d: Doc) => [0, 1, 2].map((c) => d.items.filter((o) => Math.round((o.x - 17) / 227) === c).sort((p, q) => p.y - q.y).map((o) => o.id).join(" "));
+  const at = (d: Doc, id: string) => d.items.find((o) => o.id === id)!;
+  /** Solta o cartão com o canto em x, y. */
+  const drop = (d: Doc, id: string, x: number, y: number) => {
+    const o = at(d, id), rest = structuredClone(d);
+    rest.items = rest.items.filter((i) => i.id !== id);
+    tidyInside(rest, height);
+    Object.assign(o, { x, y });
+    const { key: _, ...to } = landing(d, rest, o, d.groups[0], height);
+    Object.assign(o, to, { in: "g" });
+    tidyInside(d, height);
+  };
+
+  it("soltar no mesmo lugar não muda nada", () => {
+    for (const { id } of board().items) { const d = board(), was = JSON.stringify(cols(d)); drop(d, id, at(d, id).x, at(d, id).y); expect(JSON.stringify(cols(d))).toBe(was); }
+  });
+
+  it("trocar de coluna só mexe nas duas colunas", () => {
+    const d = board(), c = JSON.stringify(d.items.filter((o) => o.id[0] === "c"));
+    drop(d, "a1", at(d, "b2").x + 15, at(d, "b2").y - 20);
+    expect(cols(d)).toEqual(["a0 a2 a3", "b0 b1 a1 b2 b3", "c0 c1 c2 c3"]);
+    expect(JSON.stringify(d.items.filter((o) => o.id[0] === "c"))).toBe(c);
+    expect(apart(boxes(d))).toBe(true);
+  });
+
+  it("descer e subir na mesma coluna", () => {
+    const d = board();
+    drop(d, "a0", 17, at(d, "a2").y + 40);
+    expect(cols(d)[0]).toBe("a1 a2 a0 a3");
+    drop(d, "a3", 17, 50);
+    expect(cols(d)[0]).toBe("a3 a1 a2 a0");
+    drop(d, "a3", 17, 5000);
+    expect(cols(d)[0]).toBe("a1 a2 a0 a3");
+  });
+
+  it("quem chega sem lugar escolhido vai para a coluna mais curta", () => {
+    const d = board(), o = newNote({ id: "n", text: "", placed: true });
+    for (const id of ["b2", "b3"]) d.items.splice(d.items.indexOf(at(d, id)), 1);
+    d.items.push(o);
+    placeInGroup(d, o, d.groups[0]);
+    tidyInside(d, height);
+    expect(cols(d)[1]).toBe("b0 b1 n");
+    expect(JSON.stringify(d)).not.toContain("flow");
+  });
 });

@@ -1,9 +1,9 @@
 /**
  * "Organizar": encaixa tudo em colunas, como os pins do Pinterest. Só contas, sem tela.
  *
- * Os grupos vêm primeiro e o que está solto preenche as colunas abaixo. A ordem é a de leitura (de cima para
- * baixo, da esquerda para a direita), então soltar um cartão em outro lugar muda a posição dele na fila, e
- * organizar de novo sem mudar nada não mexe em nada.
+ * Os grupos vêm primeiro e o que está solto preenche as colunas abaixo, na ordem de leitura (de cima para baixo, da
+ * esquerda para a direita). Dentro de um grupo, cada cartão fica na coluna em que a pessoa pôs: mover um não troca
+ * os outros de coluna. Organizar de novo sem mudar nada não mexe em nada.
  */
 import { CARD_W, foldedOver, GROUP_HEAD, groupOf, hold, isGroup, placeInGroup, type Box, type Doc, type Group, type Item, type Node, type Pin, type Stroke } from "./model";
 
@@ -20,7 +20,15 @@ interface At { x: number; y: number }
 export const byReading = <T extends At>(list: T[]) => [...list].sort((a, b) => a.y - b.y || a.x - b.x);
 const isPin = (o: Item): o is Pin => o.type !== "stroke";
 
-const units = (g: Group) => Math.max(1, Math.round((g.w + GAP) / UNIT));
+export const units = (g: { w: number }) => Math.max(1, Math.round((g.w + GAP) / UNIT));
+const columns = (g: Group, cols = units(g)) => { const w = Math.floor((g.w - PAD * 2 - INNER * (cols - 1)) / cols); return { w, step: w + INNER }; };
+/** Um grupo de dentro ocupa quantas colunas a largura dele pedir. */
+const spanOf = (n: Node, g: Group, cols = units(g)) => (isGroup(n) ? Math.max(1, Math.min(cols, Math.round((n.w + INNER) / columns(g, cols).step))) : 1);
+/** A coluna em que o centro dele está. */
+function columnOf(n: Node, g: Group, cols = units(g)) {
+  const { w, step } = columns(g, cols), span = spanOf(n, g, cols), mid = (!isGroup(n) && n.type === "stroke" ? w : n.w) / 2;
+  return Math.max(0, Math.min(cols - span, Math.round((n.x + mid - g.x - PAD - (span * step - INNER) / 2) / step)));
+}
 const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** O quadro em árvore, com a ordem de leitura de antes de mexer em qualquer coisa. */
@@ -45,29 +53,29 @@ function plan(doc: Doc, height: Height) {
     const all = (n: Node) => { n.x += dx; n.y += dy; if (isGroup(n)) kids.get(n.id)!.forEach(all); };
     if (dx || dy) all(g);
   };
-  /** Arruma o que está num grupo, de fora para dentro. Devolve a altura que ele pede. */
+  /**
+   * Arruma o que está num grupo, de fora para dentro. Cada um fica na coluna em que está e sobe até encostar no de
+   * cima; só quem acabou de chegar (`flow`) vai para a coluna mais curta. Devolve a altura que o grupo pede.
+   */
   const fill = (g: Group, cols: number, tall: (inner: Group, need: number) => number): number => {
-    const w = Math.floor((g.w - PAD * 2 - INNER * (cols - 1)) / cols), bottoms = Array(cols).fill(g.y + GROUP_HEAD) as number[];
-    let last = { x: -Infinity, y: -Infinity };
-    for (const o of kids.get(g.id)!) {
-      if (!isGroup(o) && !isPin(o) && !fresh.has(o)) continue;
-      // Um grupo de dentro ocupa quantas colunas a largura dele pedir. A ordem de leitura não pode mudar.
-      const span = isGroup(o) ? Math.max(1, Math.min(cols, Math.round((o.w + INNER) / (w + INNER)))) : 1;
-      let best = { c: 0, y: Infinity };
-      for (let c = 0; c + span <= cols; c++) {
-        const low = Math.max(last.y, ...bottoms.slice(c, c + span)), y = low === last.y && g.x + PAD + c * (w + INNER) <= last.x ? low + 1 : low;
-        if (y < best.y) best = { c, y };
-      }
-      last = { x: g.x + PAD + best.c * (w + INNER), y: best.y };
+    const { w, step } = columns(g, cols), bottoms = Array(cols).fill(g.y + GROUP_HEAD) as number[];
+    const list = kids.get(g.id)!.filter((o) => isGroup(o) || isPin(o) || fresh.has(o));
+    for (const o of [...list.filter((o) => !o.flow), ...list.filter((o) => o.flow)]) {
+      const span = spanOf(o, g, cols), top = (c: number) => Math.max(...bottoms.slice(c, c + span));
+      let c = columnOf(o, g, cols);
+      if (o.flow) { c = 0; for (let k = 1; k + span <= cols; k++) if (top(k) < top(c)) c = k; }
+      delete o.flow;
+      const x = g.x + PAD + c * step, y = top(c);
       if (isGroup(o)) {
-        move(o, last.x, last.y);
-        o.w = span * (w + INNER) - INNER;
+        move(o, x, y);
+        if (units(o) !== span) for (const k of kids.get(o.id)!) k.flow = true;
+        o.w = span * step - INNER;
         o.h = o.folded !== undefined ? GROUP_HEAD : tall(o, fill(o, span, tall));
       } else {
         delete o.rot;
-        Object.assign(o, last, { w: o.type === "stroke" ? Math.min(o.w, w) : w });
+        Object.assign(o, { x, y, w: o.type === "stroke" ? Math.min(o.w, w) : w });
       }
-      bottoms.fill(last.y + (isGroup(o) ? o.h : Math.round(height(o, o.w))) + INNER, best.c, best.c + span);
+      bottoms.fill(y + (isGroup(o) ? o.h : Math.round(height(o, o.w))) + INNER, c, c + span);
     }
     return Math.max(...bottoms) - INNER + PAD - g.y;
   };
@@ -115,6 +123,22 @@ export function tidyInside(doc: Doc, height: Height) {
     if (g.y !== was.y) push(g, was);
   });
   finish();
+}
+
+/**
+ * Onde um cartão ou grupo entra ao ser solto em `g`: na coluna em que está, antes do primeiro cartão que ele ainda
+ * não passou da metade. `still` é o quadro arrumado sem ele, como a pessoa vê; a posição volta na ordem de `doc`.
+ */
+export function landing(doc: Doc, still: Doc, n: Node, g: Group, height: Height): At & { key: string } {
+  const col = columnOf(n, g), span = spanOf(n, g), { step } = columns(g);
+  const now = new Map<string, Node>([...doc.groups, ...doc.items].map((o) => [o.id, o]));
+  const list = byReading([...still.groups, ...still.items].filter((o) => o.id !== n.id && (isGroup(o) || isPin(o)) && groupOf(still, o)?.id === g.id));
+  const next = list.find((o) => {
+    const c = columnOf(o, g);
+    return c < col + span && col < c + spanOf(o, g) && o.y + (isGroup(o) ? o.h : height(o, o.w)) / 2 > n.y;
+  });
+  const y = next ? now.get(next.id)!.y - 0.5 : Math.max(g.y + GROUP_HEAD, ...list.map((o) => now.get(o.id)!.y)) + 1;
+  return { x: g.x + PAD + col * step + ((span * step - INNER) - n.w) / 2, y, key: `${g.id}/${col}/${next?.id ?? ""}` };
 }
 
 /** `shape` é a proporção da tela (largura por altura): o quadro inteiro deve caber bem nela. */

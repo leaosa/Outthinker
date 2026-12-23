@@ -25,6 +25,8 @@ interface Base {
   rot?: number;
   /** Grupo onde está, guardado só enquanto ele (ou um grupo em volta) está minimizado: aí a posição não diz nada. */
   in?: string;
+  /** Acabou de chegar ao grupo sem lugar escolhido: vai para a coluna mais curta quando o quadro for arrumado. */
+  flow?: boolean;
 }
 export interface Video extends Base { type: "video"; yt: string; title: string; channel: string; why: string; moments: Moment[];
   /** Descrição, palavras-chave e gênero dados pelo YouTube: ajudam a escolher a categoria. */
@@ -57,7 +59,8 @@ export interface Group { id: string; name: string; color: string; x: number; y: 
   folded?: number;
   /** Acabou de abrir: a altura a que volta quando o quadro for arrumado. */
   back?: number;
-  in?: string }
+  in?: string;
+  flow?: boolean }
 export type Node = Item | Group;
 export const isGroup = (n: Node): n is Group => !("type" in n);
 
@@ -292,7 +295,7 @@ export function freeSpot(doc: Doc, w: number, h: number, from: Point, height: He
 /** Põe um item ou grupo no fim de um grupo. O lugar exato sai das colunas (tidy.ts), que se refazem a cada mudança. */
 export function placeInGroup(doc: Doc, n: Node, g: Group) {
   const others = [...doc.items, ...doc.groups].filter((o) => o !== n && groupOf(doc, o) === g);
-  Object.assign(n, { in: g.id, x: g.x + 17, y: Math.max(g.y + GROUP_HEAD, ...others.map((o) => o.y)) + 1 });
+  Object.assign(n, { in: g.id, flow: true, x: g.x + 17, y: Math.max(g.y + GROUP_HEAD, ...others.map((o) => o.y)) + 1 });
   if (!isGroup(n)) { n.placed = true; delete n.rot; }
 }
 
