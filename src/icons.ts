@@ -54,6 +54,7 @@ export const ICONS = {
   reload: svg('<path d="M20 12a8 8 0 11-2.300-5.700"/><path d="M20 4v5h-5"/>'),
   window: svg('<rect x="3.500" y="4.500" width="17" height="15" rx="2.500"/><path d="M3.500 9h17M6.500 6.800h.01M9 6.800h.01"/>'),
   flag: svg('<path d="M6 21V4h12l-3 4.500 3 4.500H6"/>'),
+  scan: svg('<path d="M4 8V5.500A1.500 1.500 0 015.500 4H8M16 4h2.500A1.500 1.500 0 0120 5.500V8M20 16v2.500a1.500 1.500 0 01-1.500 1.500H16M8 20H5.500A1.500 1.500 0 014 18.500V16M8 9.500h8M8 13h8M8 16.500h4"/>'),
   edit: svg('<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/>'),
 } as const;
 

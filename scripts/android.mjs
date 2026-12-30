@@ -11,6 +11,12 @@ if (!xml.includes("android.intent.action.SEND")) {
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>`;
   if (!xml.includes("</activity>")) throw new Error("AndroidManifest.xml sem activity");

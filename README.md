@@ -21,6 +21,9 @@ Roda no **Windows**, no **Linux** e no **Android**. Sem conta, sem servidor: os 
 
 - **Guarda qualquer coisa.** Cole (Ctrl+V), solte na janela ou use Compartilhar no Android. Links ganham título,
   descrição e imagem; vídeos ganham capa e canal.
+- **Lê o texto dos prints.** No **+**, escolha *Nota a partir de um print* (Shift+N no computador), cole o print ou
+  compartilhe um ou vários no Android. O app separa as notas, você confere e escolhe onde guardar. A leitura é
+  toda feita no aparelho, em português e inglês, e funciona sem internet.
 - **Sugere o grupo.** O que chega espera em *Para organizar*, com uma sugestão feita no próprio aparelho, pelas
   palavras, pelo canal e pelo site. Nada sai do lugar sem você pedir.
 - **Mudar a ordem à mão.** Arraste um cartão dentro de um grupo: os outros abrem espaço e o tracejado mostra onde ele
@@ -53,9 +56,18 @@ A tecla `?` mostra todos os atalhos.
 | `src/topics.ts`, `src/meaning.ts` | Os assuntos que o app conhece e o dicionário de sentidos |
 | `scripts/sentidos.py` | Gera o dicionário (`public/sentidos.bin`) |
 | `src/board.ts`, `src/card.ts` | O quadro na tela: só o cartão que mudou é redesenhado |
+| `src/ocr` | A leitura de prints: o Tesseract num trabalhador sem acesso à rede, e a separação do texto em notas |
+| `src/receive.ts` | A conferência do que foi lido ou chegou pelo Compartilhar |
 | `src/store.ts`, `src/boards.ts` | Desfazer, salvar sozinho e trocar de quadro |
 | `src/file.ts` | O arquivo `.board` e os formatos dos dois apps de origem |
 | `src-tauri/src` | Gravação atômica em disco, imagens, prévias de links e a página do player no Linux |
+
+### A leitura de prints não usa a internet
+
+O programa de leitura e os idiomas (`public/ocr`) são arquivos do próprio app, nunca baixados. A imagem é lida num
+trabalhador separado que fecha todas as saídas de rede antes de receber qualquer print, e o Tesseract que vai junto
+não abre imagens por link nem tem a janela de depuração. `tests/ocr.test.ts` lê um print com a rede vigiada e falha se
+houver qualquer tentativa de conexão.
 
 ### O arquivo `.board`
 
@@ -86,3 +98,8 @@ instalador; no Linux, um AppImage; no Android, um APK de teste.
 O dicionário de sentidos (`public/sentidos.bin`) é uma versão reduzida do
 [ConceptNet Numberbatch 19.08](https://github.com/commonsense/conceptnet-numberbatch), de Robyn Speer, Joshua Chin e
 Catherine Havasi, e segue a licença dele, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+A leitura de prints usa o [Tesseract](https://github.com/tesseract-ocr/tesseract), por meio do
+[tesseract.js-core](https://github.com/naptha/tesseract.js-core), com os idiomas `por` e `eng` do
+[tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast). Os três seguem a
+[Apache 2.0](public/ocr/LICENSE.txt). O Tesseract inclui a [Leptonica](http://www.leptonica.org), sob a licença BSD de duas cláusulas.

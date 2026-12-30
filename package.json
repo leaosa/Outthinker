@@ -16,7 +16,8 @@
     "@tauri-apps/api": "^2.13.0",
     "fflate": "^0.8.4",
     "marked": "^18.4.4",
-    "perfect-freehand": "^1.2.3"
+    "perfect-freehand": "^1.2.3",
+    "tesseract.js-core": "6.1.2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",
