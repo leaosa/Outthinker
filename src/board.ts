@@ -5,6 +5,7 @@ import { still } from "./fly";
 import { icon } from "./icons";
 import { inkNode, inkPath, svg } from "./ink";
 import { byGroup, CARD_W, contentsOf, count, foldedOver, freeSpot, groupAt, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing } from "./model";
+import { hasText } from "./receive";
 import { setting, settings } from "./settings";
 import { byReading, landing, tidyInside, units } from "./tidy";
 import { bindText, itemById, type Point, type Selected, type Ui } from "./ui";
@@ -330,6 +331,7 @@ export class Board {
       if (o.type === "text") b(iconButton("edit", "Editar (duplo clique)", () => ui.editText(o)));
       if (!ui.compact && (o.type === "video" || o.type === "page" || o.type === "image")) b(iconButton("note", "Por que guardei isto?", () => { ui.detail = o.id; setting({ panel: true }); ui.refresh(); }));
       if (o.type === "image") {
+        if (hasText(o.src)) b(iconButton("scan", "Ler o texto da imagem", () => void ui.readImage(o.id)));
         b(iconButton("crop", "Recortar (duplo clique)", () => ui.cropImage(o.id)));
         if (o.animated) b(iconButton(o.paused || !settings.gifs ? "play" : "pause", o.paused || !settings.gifs ? "Tocar GIF" : "Pausar GIF", () => ui.toggleGif(o.id)));
       }

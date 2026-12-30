@@ -8,7 +8,7 @@ import { openCropper } from "./crop";
 import { button, el, iconButton } from "./dom";
 import { TextEditor } from "./editor";
 import { icon } from "./icons";
-import { decodeDataUrl, isVideoFile, mediaUrl, readMedia, saveMedia } from "./media";
+import { decodeDataUrl, isVideoFile, mediaUrl, mimeOf, readMedia, saveMedia } from "./media";
 import { BoardMenu } from "./menu";
 import { boardName, CARD_W, contentsOf, count, freeSpot, fold, groupOf, hostOf, isGroup, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, titleOf, toggleFold, wordsOf, type Doc, type Item, type Node } from "./model";
 import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
@@ -16,6 +16,7 @@ import { ALL_MAX, details, inbox, inboxOf } from "./panel";
 import { Popup, shortcuts, type Entry } from "./popup";
 import { loadMeaning } from "./meaning";
 import { download, getPreview, videoAbout, videoInfo } from "./preview";
+import { hasText, Receive, readable, screenshot } from "./receive";
 import { GRIDS, setting, settings, type Grid } from "./settings";
 import { Sketch } from "./sketch";
 import { Store } from "./store";
@@ -106,6 +107,15 @@ const ui: Ui = {
     const crop = await openCropper(url, o.crop, isVideoFile(o.src));
     if (crop) patch(id, (p) => { if (p.type === "image") { if (crop === "reset") delete p.crop; else p.crop = crop; } });
   },
+  async readImage(id) {
+    const o = itemById(ui, id);
+    if (o?.type !== "image") return;
+    try {
+      const file = o.crop ? await croppedPng(o) : new Blob([(await readMedia(store.id, o.src)) as BlobPart], { type: mimeOf(o.src) });
+      receive.read(file, groupOf(store.doc, o));
+      syncBack();
+    } catch { say("Não consegui abrir esta imagem."); }
+  },
   watch: (video, at) => watch.show(video.id, at),
   open(url) {
     if (!/^https?:\/\//i.test(url)) return;
@@ -165,6 +175,18 @@ board.root.append(editor.root);
 let relay: string | null = null;
 const watch = new Watch(ui, (yt) => ui.open(watchUrl(yt)), () => relay);
 const popup = new Popup();
+const receive = new Receive(ui, popup, (items) => {
+  if (items.some((o) => !o.placed) && !ui.compact) setting({ panel: true });
+  const o = items.find((i) => i.placed);
+  if (o && onBoard()) afterRender = () => board.reveal(o);
+  say(items.length > 1 ? `${count(items.length)} guardados.` : o ? "Guardado no quadro." : "Guardado em Para organizar.", "Desfazer", store.undo);
+  refresh();
+});
+/** Abre a leitura com o que chegou: texto, prints ou os dois. */
+function bring(text: string, files: Blob[]) {
+  receive.take(text, files);
+  setTimeout(syncBack);
+}
 const sketch = new Sketch((o) => { store.change((d) => { Object.assign(o, freeSpot(d, o.w, o.bh, { x: 0, y: 0 }, ui.height)); d.items.push(o); }); say("Desenho guardado no quadro.", "Desfazer", store.undo); });
 const menu = new BoardMenu(ui, () => {
   Object.assign(ui, { selected: null, detail: null, editing: null, tool: "select" });
@@ -435,8 +457,24 @@ picker.addEventListener("change", () => {
   if (files.length) void takeFiles(files, spotFor(CARD_W, 160));
 });
 
-// O Android entrega aqui o texto recebido pelo Compartilhar (ver src-tauri/android/MainActivity.kt).
-declare global { interface Window { __share?: (text: string) => boolean } }
+const printPicker = el("input");
+Object.assign(printPicker, { type: "file", accept: "image/png,image/jpeg,image/webp", multiple: true, hidden: true });
+printPicker.addEventListener("change", () => {
+  const files = [...(printPicker.files ?? [])];
+  printPicker.value = "";
+  if (files.length) bring("", files);
+});
+const fromPrint = () => { if (!watch.open) printPicker.click(); };
+
+// O Android entrega aqui o que chega pelo Compartilhar (ver src-tauri/android/MainActivity.kt): primeiro cada imagem,
+// em pedaços de base64, e no fim o texto.
+declare global {
+  interface Window {
+    __shareImage?: (type: string, chunk: string, last: boolean) => boolean;
+    __share?: (text: string, failed: number) => boolean;
+  }
+}
+let arriving: Uint8Array[] = [], arrived: File[] = [];
 
 // ---- copiar ----
 
@@ -450,16 +488,20 @@ async function copyItem(o: Item) {
   try {
     if (text) await navigator.clipboard.writeText(text);
     else if (o.type === "image" && !isVideoFile(o.src)) {
-      const bitmap = await createImageBitmap(new Blob([(await readMedia(store.id, o.src)) as BlobPart]));
-      const c = o.crop ?? { x: 0, y: 0, w: 1, h: 1 }, canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, bitmap.width * c.w);
-      canvas.height = Math.max(1, bitmap.height * c.h);
-      canvas.getContext("2d")!.drawImage(bitmap, -bitmap.width * c.x, -bitmap.height * c.y);
-      const png = new Promise<Blob>((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("sem imagem"))), "image/png"));
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": await croppedPng(o) })]);
     }
   } catch { /* o sistema não deixou: colar aqui dentro ainda funciona */ }
   say("Copiado.");
+}
+
+/** A imagem como aparece no quadro, com o recorte. */
+async function croppedPng(o: Item & { type: "image" }): Promise<Blob> {
+  const bitmap = await createImageBitmap(new Blob([(await readMedia(store.id, o.src)) as BlobPart]));
+  const c = o.crop ?? { x: 0, y: 0, w: 1, h: 1 }, canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, bitmap.width * c.w);
+  canvas.height = Math.max(1, bitmap.height * c.h);
+  canvas.getContext("2d")!.drawImage(bitmap, -bitmap.width * c.x, -bitmap.height * c.y);
+  return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("sem imagem"))), "image/png"));
 }
 
 async function pasteCopied() {
@@ -547,7 +589,7 @@ function renderTools() {
   } else {
     tools.replaceChildren(
       el("div", "", tool("select", "select", "Selecionar (V)"), tool("move", "move", "Mover o quadro (M)"), tool("text", "text", "Texto (T)"), tool("draw", "draw", "Desenho livre (D)")),
-      el("div", "", iconButton("note", "Nota (N)", ui.addNote), image, tool("group", "group", "Grupo: arraste no quadro")),
+      el("div", "", iconButton("note", "Nota (N)", ui.addNote), iconButton("scan", "Nota a partir de um print (Shift+N)", fromPrint), image, tool("group", "group", "Grupo: arraste no quadro")),
       el("div", "", undo, redo),
       ui.compact ? "" : el("div", "", iconButton("fit", "Ver o quadro inteiro (Shift+1)", board.fit)));
   }
@@ -590,6 +632,7 @@ function itemMenu(o: Item): Entry[] {
     ...(link ? [{ icon: "link", text: o.type === "video" ? "Abrir no YouTube" : "Abrir no navegador", run: () => ui.open(link) } as const, { icon: "reload", text: "Atualizar a prévia", run: () => ui.want(o, true) } as const] : []),
     ...(o.type === "text" ? [{ icon: "edit", text: "Editar", run: () => ui.editText(o) } as const] : []),
     ...(o.type === "note" ? [{ icon: "edit", text: "Editar", run: () => { ui.editing = o.id; ui.refresh(); } } as const] : []),
+    ...(o.type === "image" && hasText(o.src) ? [{ icon: "scan", text: "Ler o texto da imagem", run: () => void ui.readImage(o.id) } as const] : []),
     ...(o.type === "image" ? [{ icon: "crop", text: "Recortar", run: () => ui.cropImage(o.id) } as const] : []),
     ...(o.type === "image" && o.animated ? [{ icon: o.paused ? "play" : "pause", text: o.paused ? "Tocar GIF" : "Pausar GIF", run: () => ui.toggleGif(o.id) } as const] : []),
     { icon: "copy", text: "Copiar", key: "Ctrl+C", run: () => ui.copy(o) },
@@ -638,6 +681,7 @@ function plusMenu() {
     { icon: "link", text: "Colar um link", run: () => setTimeout(() => search.focus()) },
     { icon: "text", text: "Escrever um texto", run: () => ui.editText(null) },
     { icon: "note", text: "Nota", run: ui.addNote },
+    { icon: "scan", text: "Nota a partir de um print", run: fromPrint },
     { icon: "image", text: "Imagem ou GIF", run: () => picker.click() },
     { icon: "group", text: "Novo grupo", run: () => newShelf(ui) },
     null,
@@ -747,6 +791,7 @@ function closeTop(): (() => void) | null {
   if (document.querySelector(".cropper")) return () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   if (help) return () => help.remove();
   if (popup.open) return popup.close;
+  if (receive.open) return receive.close;
   if (menu.open) return () => menu.close();
   if (editor.open) return () => editor.close();
   return scrim.hidden ? null : () => ui.deselect();
@@ -777,6 +822,7 @@ window.addEventListener("keydown", (e) => {
   const help = document.querySelector<HTMLElement>(".shortcuts");
   if (help) { if (key === "escape" || key === "?") help.remove(); return; }
   if (popup.open) { if (key === "escape") popup.close(); return; }
+  if (receive.open) { if (key === "escape") receive.close(); return; }
   if (menu.open) { if (key === "escape") menu.close(); return; }
   if (watch.open) { if (key === "escape" && !typing()) watch.close(); return; }
   if (sketch.open) { if (key === "escape") sketch.close(); return; }
@@ -806,7 +852,7 @@ window.addEventListener("keydown", (e) => {
   if (key === "p") return flip("panel");
   if (key === "o") return ui.toggleAuto();
   if (key === "l") return togglePreviews();
-  if (key === "n") return stop(ui.addNote);
+  if (key === "n") return stop(e.shiftKey ? fromPrint : ui.addNote);
   if (key === "g") return e.shiftKey ? nextGrid() : flip("snap");
   if (key === "q") { const t = item?.type === "text" ? item.wrap : settings.wrap; return setText({ wrap: !t }); }
   if (!onBoard()) return;
@@ -823,8 +869,12 @@ window.addEventListener("paste", (e) => {
   if (watch.open || menu.open || sketch.open || !e.clipboardData) return;
   const field = (e.target as Element).closest?.("input, textarea");
   if (field && field !== search) return;
+  const prints = [...e.clipboardData.files].filter(readable);
+  if (receive.open) { if (prints.length) { e.preventDefault(); bring("", prints); } return; }
   const text = e.clipboardData.getData("text/plain");
   if (!field && copied && (copied.text ? copied.text === text : !text)) { e.preventDefault(); void pasteCopied(); return; }
+  // Um print copiado vem sozinho; uma imagem copiada de um site traz o HTML dela junto.
+  if (prints.length && !e.clipboardData.getData("text/html")) { e.preventDefault(); if (field) clearSearch(); bring("", prints); return; }
   const got = readTransfer(e.clipboardData);
   // Na busca, um texto simples é só uma busca.
   if (field && !got.videos.length && !got.urls.length && !got.images.length) return;
@@ -844,6 +894,9 @@ window.addEventListener("drop", (e) => {
   if (!data || watch.open) return;
   const target = e.target instanceof Element ? e.target : null, p = board.worldAt(e);
   const at = onBoard() && target?.closest(".board") ? { x: Math.round(p.x - CARD_W / 2), y: Math.round(p.y - 60) } : undefined;
+  const prints = [...data.files].filter((f) => readable(f) && (receive.open || screenshot(f)));
+  if (prints.length && prints.length === data.files.length) return bring("", prints);
+  if (receive.open) return;
   const own = data.getData("text/x-outthinker-item");
   if (own) { if (at) store.change((d) => { const o = d.items.find((i) => i.id === own); if (o) {
     Object.assign(o, at, { placed: true });
@@ -859,17 +912,31 @@ window.addEventListener("drop", (e) => {
 // ---- início ----
 
 stage.append(board.root, scroll, top, tools, zoom, options, scrim, side);
-app.append(stage, status, watch.root, sketch.root, menu.root, popup.root, toast, picker);
+app.append(stage, status, watch.root, sketch.root, menu.root, receive.root, popup.root, toast, picker, printPicker);
 setupTitlebar(async () => { editor.close(); (document.activeElement as HTMLElement | null)?.blur(); await store.flush(); });
 await Promise.all([store.load(), loadMeaning("/sentidos.bin")]);
 if (store.problem) say(store.problem);
 render();
 void document.fonts.ready.then(refresh);
-window.__share = (text) => {
+window.__shareImage = (type, chunk, last) => {
+  arriving.push(fromBase64(chunk));
+  if (last) { arrived.push(new File(arriving as BlobPart[], "compartilhado", { type })); arriving = []; }
+  return true;
+};
+window.__share = (text, failed) => {
   if (watch.open) watch.close();
   if (menu.open) menu.close();
   popup.close();
-  void add(readText(text), undefined, true).then((ok) => { if (!ok) say("Não encontrei nada para guardar no que foi compartilhado."); });
+  const files = arrived, prints = files.filter(readable), found = readText(text);
+  [arriving, arrived] = [[], []];
+  if (failed) say(failed > 1 ? `Não consegui receber ${failed} imagens.` : "Não consegui receber uma imagem.");
+  // GIFs entram direto. Prints e textos passam pela conferência; links seguem como sempre.
+  const moving = files.filter((f) => !readable(f));
+  if (moving.length) void takeFiles(moving);
+  const links = found.videos.length + found.urls.length + found.images.length > 0;
+  if (prints.length || (found.text && !links)) { bring(text.trim(), prints); return true; }
+  if (!text.trim() && (files.length || failed)) return true;
+  void add(found, undefined, true).then((ok) => { if (!ok) say("Não encontrei nada para guardar no que foi compartilhado."); });
   return true;
 };
 if (inApp) {

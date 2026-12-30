@@ -57,6 +57,8 @@ export interface Ui {
   placeAll(): void;
   /** Busca o título e a imagem que ainda faltam. */
   want(item: Item, fresh?: boolean): void;
+  /** Lê o texto de uma imagem do quadro (ver receive.ts). */
+  readImage(id: string): Promise<void>;
   menu(at: Point, item: Item | null): void;
   say(text: string, action?: string, run?: () => void): void;
 }
