@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkDoc, clock, CARD_W, dayLabel, emptyDoc, freeSpot, groupOf, heightOf, isFree, matches, membersOf, newNote, newPage, newStroke, newVideo, parseDoc, placeInGroup, readTakeout, titleOf, wordsOf } from "../src/model";
+import { checkDoc, clock, CARD_W, dayLabel, emptyDoc, freeSpot, groupOf, heightOf, isFree, matches, membersOf, newNote, newPage, newStroke, newVideo, parseDoc, placeInGroup, readTakeout, removeAll, titleOf, toggleFold, wordsOf } from "../src/model";
 import { tidyInside } from "../src/tidy";
 
 const group = (id: string, x = 0, y = 0, w = 460, h = 300) => ({ id, name: id, color: "roxo", x, y, w, h });
@@ -39,6 +39,17 @@ describe("grupos", () => {
       expect(a.y + heightOf(a)).toBeLessThanOrEqual(d.groups[0].y + d.groups[0].h);
       for (const b of all) if (a !== b) expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + heightOf(a) <= b.y || b.y + heightOf(b) <= a.y).toBe(true);
     }
+  });
+  it("apagar um grupo leva tudo dentro dele, até o que está num grupo interno minimizado, e só isso", () => {
+    const d = emptyDoc(), at = (x: number, y: number, more = {}) => newNote({ x, y, placed: true, ...more });
+    d.groups.push(group("fora", 0, 0, 900, 900), group("dentro", 300, 300, 400, 400), group("outro", 2000, 0));
+    const loose = at(1200, 0), other = at(2020, 60), inbox = newNote({ x: 10, y: 60 });
+    const line = { ...newStroke([{ points: [[320, 400, 0.5], [360, 440, 0.5]], color: "#000", size: 4, brush: "caneta" }]), placed: true };
+    d.items.push(at(10, 60), at(310, 360), line, loose, other, inbox);
+    toggleFold(d, d.groups[1]);
+    expect(removeAll(d, ["fora"])).toHaveLength(5);
+    expect(d.groups.map((g) => g.id)).toEqual(["outro"]);
+    expect(d.items).toEqual([loose, other, inbox]);
   });
   it("acha espaço livre fora dos grupos", () => {
     const d = emptyDoc();

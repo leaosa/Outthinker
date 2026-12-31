@@ -322,7 +322,7 @@ export class Board {
       name.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") { e.stopPropagation(); name.blur(); } });
       bindText(ui, name, (text) => { const now = ui.store.doc.groups.find((x) => x.id === g.id); if (now) now.name = text; });
       this.bar.append(name, swatches(Object.entries(GROUP_COLORS).map(([k, v]) => [k, v[1]]), g.color, (color) => ui.store.change((d) => d.groups.forEach((x) => { if (x.id === g.id) x.color = color; }))),
-        iconButton(g.folded === undefined ? "fold" : "unfold", `${g.folded === undefined ? "Minimizar" : "Abrir"} (duplo clique no nome)`, () => ui.fold(g.id)), iconButton("trash", "Apagar o grupo (os itens ficam)", () => ui.remove("group", g.id), "danger"));
+        iconButton(g.folded === undefined ? "fold" : "unfold", `${g.folded === undefined ? "Minimizar" : "Abrir"} (duplo clique no nome)`, () => ui.fold(g.id)), iconButton("trash", "Apagar o grupo com tudo dentro (Delete)", () => ui.remove("group", g.id), "danger"));
       if (this.naming === g.id) requestAnimationFrame(() => { name.focus(); name.select(); });
       this.naming = "";
     } else if (o?.placed && ui.editing !== o.id) {

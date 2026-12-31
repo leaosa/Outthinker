@@ -10,7 +10,7 @@ import { TextEditor } from "./editor";
 import { icon } from "./icons";
 import { decodeDataUrl, isVideoFile, mediaUrl, mimeOf, readMedia, saveMedia } from "./media";
 import { BoardMenu } from "./menu";
-import { boardName, CARD_W, contentsOf, count, freeSpot, fold, groupOf, hostOf, isGroup, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, titleOf, toggleFold, wordsOf, type Doc, type Item, type Node } from "./model";
+import { boardName, CARD_W, contentsOf, count, freeSpot, fold, groupOf, hostOf, isGroup, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, removeAll, titleOf, toggleFold, wordsOf, type Doc, type Item, type Node } from "./model";
 import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
 import { ALL_MAX, details, inbox, inboxOf } from "./panel";
 import { Popup, shortcuts, type Entry } from "./popup";
@@ -71,8 +71,7 @@ const ui: Ui = {
   removePicked() {
     const ids = [...ui.picked];
     ui.picked.clear();
-    store.change((d) => ids.forEach((id) => drop(d, id)));
-    say(`${ids.length} apagados.`, "Desfazer", store.undo);
+    erase(ids);
   },
   groupPicked() {
     const { doc } = store, list = byReading<Node>([...doc.groups, ...doc.items].filter((n) => ui.picked.has(n.id)));
@@ -136,8 +135,7 @@ const ui: Ui = {
   unplace(item) { patch(item.id, (o) => (o.placed = false)); },
   remove(_, id) {
     if (ui.selected?.id === id) ui.selected = null;
-    store.change((d) => drop(d, id));
-    say("Apagado.", "Desfazer", store.undo);
+    erase([id]);
   },
   copy: (item) => void copyItem(item),
   stack(item, front) {
@@ -293,15 +291,15 @@ function unsorted(): boolean {
   return loose.some((o) => suggest(d, o)) || categories(loose, d.groups.map((g) => g.name)).length > 0;
 }
 
-/** No automático, o que chega sem grupo entra antes de tudo que está solto. */
-/** Tira do quadro. O que estava num grupo apagado fica. */
-function drop(d: Doc, id: string) {
-  const g = d.groups.find((o) => o.id === id);
-  if (!g) { d.items = d.items.filter((o) => o.id !== id); return; }
-  if (g.folded !== undefined) toggleFold(d, g); // o que estava nele volta a aparecer
-  d.groups = d.groups.filter((o) => o !== g);
-  for (const n of [...d.groups, ...d.items]) if (n.in === id) { if (g.in) n.in = g.in; else delete n.in; }
+/** Apaga e conta o que foi junto, para um grupo minimizado não levar nada sem avisar. */
+function erase(ids: string[]) {
+  let gone: Node[] = [];
+  store.change((d) => { gone = removeAll(d, ids); });
+  const groups = gone.filter(isGroup).length, items = gone.length - groups;
+  const what = [groups && `${groups} ${groups === 1 ? "grupo" : "grupos"}`, items && count(items)].filter(Boolean).join(" e ");
+  if (what) say(`${what} ${gone.length === 1 ? "apagado" : "apagados"}.`, "Desfazer", store.undo);
 }
+/** No automático, o que chega sem grupo entra antes de tudo que está solto. */
 const toTop = (list: Item[]) => list.forEach((o, i) => Object.assign(o, { x: i, y: -1e6, placed: true }));
 
 // ---- títulos e prévias, no máximo 4 pedidos por vez ----

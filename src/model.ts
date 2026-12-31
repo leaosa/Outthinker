@@ -244,6 +244,14 @@ export function contentsOf(doc: Doc, g: Group): Node[] {
   const all = (id: string): Node[] => [...items.get(id)!, ...tree.get(id)!.flatMap((k) => [k, ...all(k.id)])];
   return all(g.id);
 }
+/** Tira do quadro. Um grupo leva tudo que está nele, em qualquer profundidade. Devolve o que saiu. */
+export function removeAll(doc: Doc, ids: string[]): Node[] {
+  const gone = new Set<Node>();
+  for (const n of [...doc.groups, ...doc.items]) if (ids.includes(n.id)) for (const o of [n, ...(isGroup(n) ? contentsOf(doc, n) : [])]) gone.add(o);
+  doc.groups = doc.groups.filter((g) => !gone.has(g));
+  doc.items = doc.items.filter((o) => !gone.has(o));
+  return [...gone];
+}
 /** Anota em cada um o grupo onde está agora, para mexer nas posições sem ninguém trocar de grupo. */
 export function hold(doc: Doc) {
   const now = [...doc.groups, ...doc.items].map((n) => [n, groupOf(doc, n)?.id] as const);

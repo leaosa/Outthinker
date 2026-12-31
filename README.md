@@ -31,6 +31,7 @@ Roda no **Windows**, no **Linux** e no **Android**. Sem conta, sem servidor: os 
   acompanha o conteúdo.
 - **Vários de uma vez.** Segure Ctrl e clique nos cartões e grupos, ou arraste pelo vazio. Depois mova, apague ou junte
   tudo num grupo novo (Ctrl+G).
+- **Apagar um grupo apaga tudo que está nele**, com os grupos de dentro. Desfazer (Ctrl+Z) traz tudo de volta.
 - **Grupos dentro de grupos.** Solte um grupo em cima de outro e ele se encaixa nas colunas. Minimize o que não está
   usando: só o nome fica à vista.
 - **Organiza sozinho, se você quiser.** O botão *Organizar* separa tudo em poucas categorias largas (Arte, Música,
