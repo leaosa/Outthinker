@@ -70,9 +70,9 @@ export class Store {
     await this.create({ ...doc, name: doc.name || fileName.replace(/(\.quadro)?\.(json|board)$/i, "") }, media);
   }
 
-  /** O quadro inteiro num arquivo só, com as imagens. */
+  /** O quadro inteiro num arquivo só, com as imagens e sem a lixeira: o arquivo pode ir para outra pessoa. */
   async exportCopy(): Promise<Uint8Array> {
-    const json = this.mark(), media: Media = new Map();
+    const { trash: _, ...doc } = this.doc, json = JSON.stringify(doc), media: Media = new Map();
     for (const src of refsOf(json)) media.set(src, await readMedia(this.id, src));
     return pack(JSON.parse(json) as Doc, media);
   }

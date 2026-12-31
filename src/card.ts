@@ -5,7 +5,7 @@ import { strokeNode } from "./ink";
 import { lazyImage, whenNear } from "./lazy";
 import { markdown, toggleTask } from "./md";
 import { isVideoFile, mediaUrl } from "./media";
-import { clock, kindOf, NOTE_COLORS, titleOf, type Item, type Page, type Picture, type Text, type Video } from "./model";
+import { clock, kindOf, NOTE_COLORS, strokeHeight, titleOf, type Item, type Page, type Picture, type Text, type Video } from "./model";
 import { settings } from "./settings";
 import { noteArea, type Ui } from "./ui";
 import { thumbUrl } from "./youtube";
@@ -24,6 +24,10 @@ export function picture(ui: Ui, o: Picture, controls = true): HTMLElement {
   const box = el("div", "picture");
   box.style.aspectRatio = `${o.nw * c.w} / ${o.nh * c.h}`;
   box.style.background = o.tint;
+  box.style.setProperty("--a", String((o.nw * c.w) / (o.nh * c.h || 1)));
+  /** A imagem inteira. Numa caixa de outra proporção, cobre a caixa sem deformar (ver .free no CSS). */
+  const whole = el("div", "whole");
+  box.append(whole);
   const fit = (node: HTMLElement) => Object.assign(node.style, { left: `${(-c.x / c.w) * 100}%`, top: `${(-c.y / c.h) * 100}%`, width: `${100 / c.w}%`, height: `${100 / c.h}%` });
   const playing = !!o.animated && settings.gifs && !o.paused && controls;
   const board = ui.store.id;
@@ -39,7 +43,7 @@ export function picture(ui: Ui, o: Picture, controls = true): HTMLElement {
       else if (near && playing) void v.play().catch(() => {});
       else v.pause();
     });
-    box.append(v);
+    whole.append(v);
   } else {
     const img = lazyImage(() => mediaUrl(board, o.src), o.why || kindOf(o));
     fit(img);
@@ -56,7 +60,7 @@ export function picture(ui: Ui, o: Picture, controls = true): HTMLElement {
       }, { once: true });
       img.style.visibility = "hidden";
     }
-    box.append(img);
+    whole.append(img);
   }
   if (o.animated && controls) {
     const label = playing ? "Pausar GIF" : "Tocar GIF";
@@ -106,6 +110,13 @@ export function playButton(ui: Ui, v: Video): HTMLElement {
   return play;
 }
 
+/** Marca ou desmarca uma tarefa de um texto ou de uma nota. */
+const tick = (ui: Ui, id: string, i: number) => ui.store.change((d) => {
+  const o = d.items.find((x) => x.id === id);
+  if (o?.type === "text") o.md = toggleTask(o.md, i);
+  else if (o?.type === "note") o.text = toggleTask(o.text, i);
+});
+
 export function card(ui: Ui, o: Item): HTMLElement {
   switch (o.type) {
     case "video":
@@ -119,11 +130,11 @@ export function card(ui: Ui, o: Item): HTMLElement {
       return el("article", "card", settings.previews && !!o.image && pageImage(ui, o), el("h4", "", titleOf(o)), settings.previews && !!o.desc && el("p", "desc", o.desc), link, o.why && el("p", "why", o.why));
     }
     case "note": {
-      const node = el("article", "note", ui.editing === o.id ? noteArea(ui, o) : el("p", "", o.text));
+      const node = el("article", "note", ui.editing === o.id ? noteArea(ui, o) : markdown(o.text, (i) => tick(ui, o.id, i)));
       node.style.background = NOTE_COLORS[o.color] ?? NOTE_COLORS.amarelo;
       return node;
     }
-    case "text": return el("article", "card text", textBody(o, (i) => ui.store.change((d) => { const t = d.items.find((x) => x.id === o.id); if (t?.type === "text") t.md = toggleTask(t.md, i); })));
+    case "text": return el("article", "card text", textBody(o, (i) => tick(ui, o.id, i)));
     case "image": return el("article", "card", picture(ui, o), o.why && el("p", "why", o.why));
     case "stroke": return el("article", "drawing", strokeNode(o));
     default: return el("article", "card", el("p", "desc", "Este item é de uma versão mais nova do app."));
@@ -137,9 +148,21 @@ export function textBody(o: Text, toggle?: (i: number) => void): HTMLElement {
   return body;
 }
 
-/** Tudo que muda o desenho do item, fora a posição. Igual quer dizer que não precisa redesenhar. */
+/** Aplica a altura escolhida: a imagem ou o desenho preenche o que sobra, e um texto nunca fica cortado. */
+export function sizeCard(node: HTMLElement, o: Item) {
+  if (o.type === "stroke") {
+    const ink = node.querySelector("svg")!;
+    ink.setAttribute("preserveAspectRatio", "none");
+    ink.style.height = o.h ? `${strokeHeight(o)}px` : "";
+    return;
+  }
+  node.classList.toggle("free", !!o.h);
+  node.style.minHeight = o.h ? `${o.h}px` : "";
+}
+
+/** Tudo que muda o desenho do item, fora a posição e o tamanho. Igual quer dizer que não precisa redesenhar. */
 export function signature(ui: Ui, o: Item): string {
-  const { x: _x, y: _y, w: _w, rot: _r, placed: _p, ...rest } = o;
+  const { x: _x, y: _y, w: _w, h: _h, rot: _r, placed: _p, ...rest } = o;
   return JSON.stringify([rest, ui.editing === o.id, o.type === "page" && settings.previews, o.type === "image" && settings.gifs]);
 }
 
@@ -152,18 +175,20 @@ export function measurer(ui: Ui): (o: Item, w: number) => number {
   // A letra manuscrita pode chegar depois da primeira medida.
   void document.fonts.ready.then(() => known.clear());
   return (o, w) => {
-    if (o.type === "stroke") return (w * o.bh) / (o.bw || 1);
-    const key = `${w}|${signature(ui, o)}`;
+    if (o.type === "stroke") return strokeHeight(o, w);
+    // Com altura escolhida, mede-se só o mínimo que o conteúdo pede.
+    const key = `${w}|${!!o.h}|${signature(ui, o)}`;
     let h = known.get(key);
     if (h === undefined) {
       const node = card(ui, o);
       node.style.width = `${w}px`;
+      node.classList.toggle("free", !!o.h);
       bench.replaceChildren(node);
       h = node.offsetHeight;
       bench.replaceChildren();
       if (known.size > 4000) known.clear();
       known.set(key, h);
     }
-    return h;
+    return Math.max(h, o.h ?? 0);
   };
 }

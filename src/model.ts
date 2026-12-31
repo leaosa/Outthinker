@@ -4,6 +4,8 @@
  * Campos e tipos que esta versão não conhece são mantidos como vieram, e um arquivo de versão mais nova
  * nunca é sobrescrito. A ordem da lista de itens é a ordem de empilhar: o último fica por cima.
  */
+import { keepCorner } from "./pose";
+
 export const FORMAT = "outthinker";
 export const FORMAT_VERSION = 1;
 
@@ -21,6 +23,8 @@ interface Base {
   x: number;
   y: number;
   w: number;
+  /** Altura escolhida pela pessoa. Sem ela, vale a do conteúdo. Um texto maior que ela continua inteiro. */
+  h?: number;
   /** Giro em graus. */
   rot?: number;
   /** Grupo onde está, guardado só enquanto ele (ou um grupo em volta) está minimizado: aí a posição não diz nada. */
@@ -57,6 +61,10 @@ export type Pin = Exclude<Item, Stroke>;
 export interface Group { id: string; name: string; color: string; x: number; y: number; w: number; h: number;
   /** Minimizado: só o cabeçalho aparece. Guarda a altura que ele volta a ter. */
   folded?: number;
+  /** Altura escolhida pela pessoa: o grupo só passa dela quando o conteúdo pede. */
+  tall?: number;
+  /** Giro em graus, em volta do centro, com tudo que está dentro (ver pose.ts). */
+  rot?: number;
   /** Acabou de abrir: a altura a que volta quando o quadro for arrumado. */
   back?: number;
   in?: string;
@@ -71,6 +79,18 @@ export interface Doc {
   /** Mantém tudo em colunas a cada mudança (ver tidy.ts). */
   auto?: boolean;
   view: { x: number; y: number; scale: number };
+  groups: Group[];
+  items: Item[];
+  /** O que foi apagado, do mais novo para o mais antigo. Fica até a pessoa esvaziar e não vai na cópia em arquivo. */
+  trash?: Trashed[];
+}
+export interface Trashed {
+  id: string;
+  at: string;
+  /** O item ou grupo apagado. O resto estava dentro dele. */
+  root: string;
+  /** O grupo de onde saiu, e onde ele estava. */
+  home?: { id: string; x: number; y: number };
   groups: Group[];
   items: Item[];
 }
@@ -117,6 +137,7 @@ export function checkDoc(value: unknown): Doc {
   if (d.formatVersion > FORMAT_VERSION) throw new Error("Este quadro é de uma versão mais nova do app.");
   const doc = { ...emptyDoc(), ...d } as Doc;
   if (!Array.isArray(doc.groups) || !Array.isArray(doc.items)) throw new Error("Este arquivo está danificado.");
+  if (doc.trash) doc.trash = Array.isArray(doc.trash) ? doc.trash.filter((t) => Array.isArray(t?.groups) && Array.isArray(t.items) && rootOf(t)) : [];
   return doc;
 }
 export const parseDoc = (json: string) => checkDoc(JSON.parse(json));
@@ -173,8 +194,12 @@ export function wordsOf(o: Item): string {
 
 const lines = (text: string, char: number, w: number) => text.split("\n").reduce((s, l) => s + Math.max(1, Math.ceil((l.length * char) / Math.max(40, w))), 0);
 
+/** Altura de um desenho numa largura: a escolhida, ou a da proporção original. */
+export const strokeHeight = (o: Stroke, w = o.w) => (o.h ? (o.h * w) / (o.w || 1) : (w * o.bh) / (o.bw || 1));
 /** Altura estimada, usada enquanto o item não foi medido na tela. */
 export function heightOf(o: Item, w = o.w): number {
+  if (o.type === "stroke") return Math.round(strokeHeight(o, w));
+  if (o.h) { const { h, ...free } = o; return o.type === "note" || o.type === "text" ? Math.max(h!, heightOf(free as Item, w)) : h!; }
   const inner = w - 16;
   const why = (t: string) => (t ? lines(t, 8, inner) * 20 + 7 : 0);
   switch (o.type) {
@@ -183,7 +208,6 @@ export function heightOf(o: Item, w = o.w): number {
     case "note": return 28 + lines(o.text, 9.4, w - 30) * 24;
     case "text": return Math.round(24 + lines(o.md, o.size * 0.52, w - 28) * o.size * 1.4);
     case "image": { const c = o.crop ?? { w: 1, h: 1 }; return Math.round((inner * o.nh * c.h) / (o.nw * c.w || 1) + 16 + why(o.why)); }
-    case "stroke": return Math.round((o.w * o.bh) / (o.bw || 1));
     default: return 60;
   }
 }
@@ -244,6 +268,51 @@ export function contentsOf(doc: Doc, g: Group): Node[] {
   const all = (id: string): Node[] => [...items.get(id)!, ...tree.get(id)!.flatMap((k) => [k, ...all(k.id)])];
   return all(g.id);
 }
+/**
+ * Leva para a lixeira. Um grupo vai com tudo que está nele, em qualquer profundidade. Devolve o que saiu do quadro.
+ * As posições ficam como estavam, e `in` guarda quem estava em qual grupo.
+ */
+export function removeAll(doc: Doc, ids: string[]): Node[] {
+  const picked = [...doc.groups, ...doc.items].filter((n) => ids.includes(n.id));
+  const kids = new Map(picked.map((n) => [n, isGroup(n) ? contentsOf(doc, n) : []]));
+  const inner = new Set([...kids.values()].flat());
+  const roots = picked.filter((n) => !inner.has(n)), at = new Date().toISOString();
+  const homes = new Map(roots.flatMap((n) => [n, ...kids.get(n)!]).map((n) => [n, groupOf(doc, n)]));
+  const entries = roots.map((root): Trashed => {
+    const all = [root, ...kids.get(root)!], home = homes.get(root);
+    for (const n of all.slice(1)) if (isGroup(n) || n.type !== "stroke") n.in = homes.get(n)!.id;
+    delete root.in;
+    return { id: newId(), at, root: root.id, ...(home && { home: { id: home.id, x: home.x, y: home.y } }), groups: all.filter(isGroup), items: all.filter((n): n is Item => !isGroup(n)) };
+  });
+  doc.groups = doc.groups.filter((g) => !homes.has(g));
+  doc.items = doc.items.filter((o) => !homes.has(o));
+  if (entries.length) doc.trash = [...entries, ...(doc.trash ?? [])];
+  return [...homes.keys()];
+}
+/** O que foi apagado de uma vez: o grupo ou o item, sem o que estava dentro. */
+export const rootOf = (t: Trashed): Node | undefined => [...t.groups, ...t.items].find((n) => n.id === t.root);
+
+/** Traz de volta: para o grupo de onde saiu, se ele ainda existir, ou para perto de onde estava. */
+export function restore(doc: Doc, id: string, height: HeightOf = heightOf): Node | null {
+  const t = doc.trash?.find((o) => o.id === id), root = t && rootOf(t);
+  if (!t || !root) return null;
+  doc.trash = doc.trash!.filter((o) => o !== t);
+  const move = (dx: number, dy: number) => { for (const n of [...t.groups, ...t.items]) { n.x += dx; n.y += dy; } };
+  const home = t.home && doc.groups.find((g) => g.id === t.home!.id);
+  if (!isGroup(root) && root.type === "stroke") {
+    if (home) { move(home.x - t.home!.x, home.y - t.home!.y); if (home.folded !== undefined) root.in = home.id; }
+  } else if (home) {
+    // Bem abaixo de tudo, para um desenho que veio junto não grudar em outro cartão. As colunas acertam o lugar.
+    move(home.x + 17 - root.x, home.y + 1e5 - root.y);
+    Object.assign(root, { in: home.id, flow: true });
+  } else if (isGroup(root) || root.placed) {
+    const h = isGroup(root) ? root.h : height(root, root.w);
+    if (!isFree(doc, { x: root.x, y: root.y, w: root.w, h }, height)) { const p = freeSpot(doc, root.w, h, root, height); move(p.x - root.x, p.y - root.y); }
+  }
+  doc.groups.push(...t.groups);
+  doc.items.push(...t.items);
+  return root;
+}
 /** Anota em cada um o grupo onde está agora, para mexer nas posições sem ninguém trocar de grupo. */
 export function hold(doc: Doc) {
   const now = [...doc.groups, ...doc.items].map((n) => [n, groupOf(doc, n)?.id] as const);
@@ -261,6 +330,8 @@ export function toggleFold(doc: Doc, g: Group) {
     for (const [n, id] of strokes) n.in = id;
     g.folded = g.h;
     g.h = GROUP_HEAD;
+    const by = keepCorner(g, g.folded);
+    for (const n of [g, ...inner]) { n.x += by.x; n.y += by.y; }
   } else {
     g.back = g.folded;
     delete g.folded;
@@ -271,10 +342,28 @@ export function toggleFold(doc: Doc, g: Group) {
 
 export const count = (n: number) => `${n} ${n === 1 ? "item" : "itens"}`;
 
+/** A caixa reta em volta de uma caixa girada. */
+export function boxOver(b: Box, deg = 0): Box {
+  if (!deg) return { x: b.x, y: b.y, w: b.w, h: b.h };
+  const a = (deg * Math.PI) / 180, cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a)), w = b.w * cos + b.h * sin, h = b.w * sin + b.h * cos;
+  return { x: b.x + (b.w - w) / 2, y: b.y + (b.h - h) / 2, w, h };
+}
+/**
+ * O espaço que algo pede no quadro. Girado, cobre também ele reto, porque é pelo lugar que um cartão pertence a um
+ * grupo: assim nada solto fica dentro de um grupo por engano, e nada que está nele escapa.
+ */
+export function footOf(n: Node, h: number): Box {
+  const own = { x: n.x, y: n.y, w: n.w, h };
+  if (!n.rot) return own;
+  const b = boxOver(own, n.rot);
+  const w = Math.max(b.w, n.w), tall = Math.max(b.h, h);
+  return { x: n.x + (n.w - w) / 2, y: n.y + (h - tall) / 2, w, h: tall };
+}
+
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
 type HeightOf = (o: Item, w: number) => number;
 function boxes(doc: Doc, height: HeightOf): Box[] {
-  return [...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke").map((o) => ({ x: o.x, y: o.y, w: o.w, h: height(o, o.w) })), ...doc.groups.filter((g) => !g.in)];
+  return [...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke").map((o) => footOf(o, height(o, o.w))), ...doc.groups.filter((g) => !g.in).map((g) => footOf(g, g.h))];
 }
 export const isFree = (doc: Doc, box: Box, height: HeightOf = heightOf) => !boxes(doc, height).some((t) => overlaps(box, t));
 
@@ -294,7 +383,7 @@ export function freeSpot(doc: Doc, w: number, h: number, from: Point, height: He
 export function placeInGroup(doc: Doc, n: Node, g: Group) {
   const others = [...doc.items, ...doc.groups].filter((o) => o !== n && groupOf(doc, o) === g);
   Object.assign(n, { in: g.id, flow: true, x: g.x + 17, y: Math.max(g.y + GROUP_HEAD, ...others.map((o) => o.y)) + 1 });
-  if (!isGroup(n)) { n.placed = true; delete n.rot; }
+  if (!isGroup(n)) n.placed = true;
 }
 
 /** Dia local, como "2026-12-22". */
