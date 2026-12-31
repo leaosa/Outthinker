@@ -175,6 +175,7 @@ img.loading { opacity: 0; }
 .md { line-height: 1.3; overflow-wrap: anywhere; }
 .md.nowrap { white-space: nowrap; }
 .md > * + * { margin-top: 0.35em; }
+.md .blank { height: 1em; margin: 0 !important; }
 .md h3, .md h4, .md h5 { margin: 0; line-height: 1.2; font-weight: 700; }
 .card .md h4, .card .md h5 { font-size: 1.15em; margin: 0; }
 .md h3 { font-size: 1.3em; }
