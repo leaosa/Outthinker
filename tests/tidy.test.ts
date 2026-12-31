@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyDoc, contentsOf, groupOf, membersOf, newNote, newStroke, newVideo, placeInGroup, toggleFold, type Doc, type Item } from "../src/model";
+import { heightOf, strokeHeight } from "../src/model";
 import { landing, tidy, tidyInside, type Height } from "../src/tidy";
 
 const height: Height = (o, w) => (o.type === "video" ? (w * 9) / 16 + 70 + o.why.length : o.type === "note" ? 50 + o.text.length : 80);
@@ -309,5 +310,40 @@ describe("altura do grupo", () => {
     expect(d.groups[0].h).toBeGreaterThanOrEqual(430);
     tidyInside(d, height);
     expect(JSON.stringify(d)).toBe(once);
+  });
+});
+
+describe("altura escolhida", () => {
+  const own: Height = (o, w) => (o.type === "stroke" ? strokeHeight(o, w) : Math.max(o.h ?? 0, height(o, w)));
+  const board = () => {
+    const d = emptyDoc();
+    d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w: 460, h: 300 });
+    d.items.push(newNote({ id: "a", text: "a", x: 17, y: 60, w: 206, h: 200, placed: true }), newNote({ id: "b", text: "b", x: 17, y: 270, w: 206, placed: true }));
+    return d;
+  };
+  it.each([["solto", tidyInside], ["automático", tidy]])("%s: o cartão a mantém, o de baixo desce, e o grupo respeita a dele", (_, arrange) => {
+    const d = board(), [g] = d.groups, [a, b] = d.items;
+    arrange(d, own);
+    expect(a.h).toBe(200);
+    expect(b.y).toBeGreaterThanOrEqual(a.y + 200);
+    const fit = g.h;
+    g.tall = fit + 150;
+    arrange(d, own);
+    expect(g.h).toBe(fit + 150);
+    a.h = 600; // o conteúdo passa da altura escolhida: nada fica cortado
+    arrange(d, own);
+    expect(g.h).toBeGreaterThan(fit + 300);
+    a.h = 200;
+    arrange(d, own);
+    expect(g.h).toBe(fit + 150);
+  });
+  it("um desenho estreitado pela coluna mantém a forma, e um texto nunca pede menos que o conteúdo", () => {
+    const d = board(), s = Object.assign(newStroke([{ points: [[30, 100, 0.5], [400, 200, 0.5]], color: "#000", size: 4, brush: "caneta" }]), { w: 400, h: 100, flow: true, in: "g" });
+    d.items.push(s);
+    tidyInside(d, own);
+    expect(s.w).toBeLessThan(400);
+    expect(s.w / s.h!).toBeCloseTo(4, 0);
+    const long = newNote({ text: "x".repeat(500), h: 40 });
+    expect(heightOf(long)).toBe(heightOf({ ...long, h: undefined }));
   });
 });

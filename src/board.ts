@@ -1,10 +1,10 @@
 /** Quadro livre: arrastar, girar, zoom, ímã, grupos, notas e desenho. */
-import { card, signature } from "./card";
+import { card, signature, sizeCard } from "./card";
 import { button, el, iconButton } from "./dom";
 import { still } from "./fly";
 import { icon } from "./icons";
 import { inkNode, inkPath, svg } from "./ink";
-import { byGroup, CARD_W, contentsOf, count, foldedOver, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing } from "./model";
+import { byGroup, CARD_W, contentsOf, count, foldedOver, footOf, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing } from "./model";
 import { around, cover, groupUnder, isTurned, pose, turn, within, type Pose } from "./pose";
 import { hasText } from "./receive";
 import { setting, settings } from "./settings";
@@ -46,10 +46,10 @@ export class Board {
   onView: () => void = () => {};
 
   constructor(private ui: Ui) {
-    for (const h of ["nw", "ne", "sw", "se", "turn"]) {
+    for (const h of ["n", "s", "e", "w", "nw", "ne", "sw", "se", "turn"]) {
       const k = el("span", `knob ${h}`);
       k.dataset.knob = h;
-      k.title = h === "turn" ? "Girar" : "Mudar o tamanho";
+      k.title = h === "turn" ? "Girar" : `${h.length > 1 ? "Mudar o tamanho (Shift mantém a proporção)" : h === "n" || h === "s" ? "Mudar a altura" : "Mudar a largura"}. Duplo clique: tamanho do conteúdo`;
       this.frame.append(k);
     }
     this.bar.setAttribute("role", "toolbar");
@@ -251,6 +251,7 @@ export class Board {
       put(o.id, signature(ui, o), () => this.wrap("item", o.id, "item", card(ui, o)), (node) => {
         const w = o.type === "text" && !o.wrap ? "max-content" : `${o.w}px`;
         node.style.width = w;
+        sizeCard(node.firstElementChild as HTMLElement, o);
         this.seat(node, this.poseOf(o));
         node.classList.toggle("picked", ui.picked.has(o.id));
         node.classList.toggle("dim", !!ui.query && !matches(ui.query, wordsOf(o)));
@@ -356,8 +357,9 @@ export class Board {
     if (this.bar.childElementCount && (g || o)) this.bar.insertBefore(iconButton("turn", "Girar (R)", (e) => { const r = (e.currentTarget as Element).getBoundingClientRect(); ui.turnMenu({ x: r.left, y: r.bottom + 8 }); }), this.bar.lastChild);
     this.bar.hidden = !this.bar.childElementCount;
     this.frame.dataset.kind = g ? "group" : o?.type === "stroke" ? "stroke" : "item";
-    // Dentro de um grupo, o lugar e a largura do cartão são do grupo.
-    this.frame.classList.toggle("fixed", g ? g.folded !== undefined : !!o && o.type !== "stroke" && !!groupOf(doc, o));
+    // Dentro de um grupo ou no automático, a largura é das colunas: dá para mudar só a altura.
+    this.frame.classList.toggle("fixed", g ? !!doc.auto : !!o && o.type !== "stroke" && (!!doc.auto || !!groupOf(doc, o)));
+    this.frame.classList.toggle("folded", g?.folded !== undefined);
     this.placeBar();
   }
 
@@ -398,6 +400,9 @@ export class Board {
     const b = this.selectedBox();
     this.mark();
     if (!b) return;
+    const k = this.ui.store.doc.view.scale;
+    this.frame.classList.toggle("slim", b.w * k < 64);
+    this.frame.classList.toggle("short", b.h * k < 64);
     if (this.bar.hidden) return;
     // Caixa na tela, já contando o giro.
     const { scale } = this.ui.store.doc.view, a = (b.rot * Math.PI) / 180;
@@ -660,7 +665,7 @@ export class Board {
     const { doc } = this.ui.store, a = this.toWorld({ x: 0, y: 0 }), b = this.toWorld({ x: this.root.clientWidth, y: this.root.clientHeight });
     const turned = isTurned(doc), straight = (n: Thing) => !n.rot && (!turned || !around(doc, n).some((g) => g.rot));
     return [...(groups ? doc.groups.filter((g) => !g.in) : []), ...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke")].filter((o) => !skip.has(o.id) && straight(o))
-      .map((o) => ("color" in o && "h" in o ? (o as Group) : this.boxOf(o as Item))).filter((o) => o.x < b.x && o.x + o.w > a.x && o.y < b.y && o.y + o.h > a.y);
+      .map((o) => (isGroup(o) ? o : this.boxOf(o))).filter((o) => o.x < b.x && o.x + o.w > a.x && o.y < b.y && o.y + o.h > a.y);
   }
 
   /** Quanto falta para alinhar bordas ou centros com um vizinho. Desenha as guias. */
@@ -699,16 +704,25 @@ export class Board {
     const sized = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined;
     const homes = sized ? [...store.doc.groups, ...store.doc.items].filter((n) => isGroup(n) || (n.placed && n.type !== "stroke")).map((n) => [n, groupOf(store.doc, n)?.id] as const) : [];
     const turned = isTurned(store.doc), upTo = new Map(inner.map(({ n }) => { const up = around(store.doc, n); return [n, up.slice(0, up.indexOf(own as Group) + 1)] as const; }));
-    // Com algo dentro, a altura é a do conteúdo: a borda só muda a largura.
-    const fits = homes.some(([, id]) => id === s.id);
+    const across = /[ew]/.test(knob), down = /[ns]/.test(knob);
+    // Um grupo não fica menor que o que está nele.
+    const low = sized ? Math.max(110, ...inner.filter(({ n }) => n.in === undefined).map(({ n }) => { const b = footOf(n, this.flat(n).h); return b.y + b.h + 17 - own.y; })) : 0;
+    const face = node?.firstElementChild as HTMLElement | undefined, chosen = isGroup(own) ? undefined : own.h;
+    /** Tem imagem ou desenho, que preenche qualquer altura. Um texto pede a altura dele. */
+    const stretchy = !isGroup(own) && (own.type === "stroke" || !!face?.querySelector(":scope > :is(.play, .thumb, .picture)"));
+    const inGroup = !isGroup(own) && own.type !== "stroke" && !!groupOf(store.doc, own);
+    let pulled = false;
     return {
-      move: (p) => {
+      move: (p, e) => {
+        pulled = true;
         const { scale } = store.doc.view, sx = (p.x - this.start.x) / scale, sy = (p.y - this.start.y) / scale;
         const dx = sx * Math.cos(outer) + sy * Math.sin(outer), dy = -sx * Math.sin(outer) + sy * Math.cos(outer);
-        const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos;
+        const lx = across ? dx * cos + dy * sin : 0, ly = down ? -dx * sin + dy * cos : 0;
+        const wide = box.w + (left ? -lx : lx), high = box.h + (top ? -ly : ly);
         const g = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined, o = itemById(ui, s.id);
         if (g) {
-          const w = Math.round(Math.max(200, box.w + (left ? -lx : lx))), h = fits ? box.h : Math.round(Math.max(110, box.h + (top ? -ly : ly)));
+          const w = across ? Math.round(Math.max(200, wide)) : box.w, h = down ? Math.round(Math.max(low, high)) : box.h;
+          if (down) g.tall = Math.round(Math.max(110, high));
           Object.assign(g, { w, h, x: Math.round(left ? box.x + box.w - w : box.x), y: Math.round(top ? box.y + box.h - h : box.y) });
           if (g.rot) {
             const c = corner(w, h, { x: 0, y: 0 }), by = { x: fixed.x - c.x - w / 2 - g.x, y: fixed.y - c.y - h / 2 - g.y };
@@ -718,19 +732,36 @@ export class Board {
           Object.assign(node?.style ?? {}, { width: `${w}px`, height: `${h}px` });
           this.seat(node, pose(g, turned ? around(store.doc, g) : []));
           if (turned) for (const { n } of inner) this.seat(this.shown.get(n.id)?.node, pose(this.flat(n), [...upTo.get(n)!, ...around(store.doc, g)]));
-        } else if (o) {
-          if (o.type === "text" && !o.wrap) o.wrap = true; // puxar a borda volta a quebrar linhas
-          o.w = Math.round(Math.min(1600, Math.max(o.type === "stroke" ? 16 : 110, box.w + (left ? -lx : lx))));
-          if (node) node.style.width = `${o.w}px`;
-          node?.querySelector(".md")?.classList.remove("nowrap");
-          const h = node?.offsetHeight ?? ui.height(o, o.w), now = corner(o.w, h, { x: 0, y: 0 });
-          o.x = Math.round(fixed.x - now.x - o.w / 2);
+        } else if (o && node && face) {
+          const least = o.type === "stroke" ? 16 : 110;
+          if (across) {
+            if (o.type === "text" && !o.wrap) o.wrap = true; // puxar a borda volta a quebrar linhas
+            o.w = Math.round(Math.min(1600, Math.max(least, wide)));
+            node.style.width = `${o.w}px`;
+            node.querySelector(".md")?.classList.remove("nowrap");
+          }
+          if (across && down && e.shiftKey) o.h = Math.round((o.w * box.h) / box.w);
+          else if (down) o.h = Math.round(Math.min(2400, Math.max(o.type === "stroke" ? 16 : 40, high)));
+          else o.h = stretchy ? Math.round(box.h) : chosen;
+          sizeCard(face, o);
+          if (o.type !== "stroke" && o.h && node.offsetHeight > o.h) {
+            if (stretchy) o.h = node.offsetHeight;
+            else if (down) { delete o.h; sizeCard(face, o); }
+          }
+          const h = node.offsetHeight, w = node.offsetWidth, now = corner(w, h, { x: 0, y: 0 });
+          o.x = Math.round(fixed.x - now.x - w / 2);
           o.y = Math.round(fixed.y - now.y - h / 2);
           this.seat(node, this.poseOf(o));
+          if (inGroup) { const d = structuredClone(store.doc); tidyInside(d, ui.height, true); this.showAt(d, new Set([o])); }
         }
         this.placeBar();
       },
       end: () => {
+        if (!pulled) {
+          // Duplo clique na alça: volta à altura do conteúdo.
+          if (this.twice(`knob ${s.id}`)) store.change((d) => { const n = [...d.groups, ...d.items].find((o) => o.id === s.id); if (n && isGroup(n)) delete n.tall; else if (n) delete n.h; });
+          return;
+        }
         // Encolher o grupo rearruma o que está nele, em vez de deixar cartões para fora.
         for (const [n, id] of homes) if (id) n.in = id;
         // Outro número de colunas: os cartões se espalham de novo por elas.

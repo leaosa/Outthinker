@@ -34,6 +34,7 @@ Roda no **Windows**, no **Linux** e no **Android**. Sem conta, sem servidor: os 
 - **Lixeira.** O que você apaga vai para a lixeira do quadro (tecla X), e um grupo leva tudo que está nele. De lá dá para
   restaurar ou apagar de vez. Ela não vai na cópia em arquivo.
 - **Girar.** Cartões e grupos giram pela alça, pelo botão da barra ou com R (Shift+R volta). Um grupo gira com tudo dentro.
+- **Mudar o tamanho.** Largura e altura são independentes: pelos cantos ou pelas bordas. Shift no canto mantém a proporção, e um duplo clique na alça volta à altura do conteúdo. Imagens cobrem a área nova sem deformar, e textos nunca ficam cortados. Nas colunas (grupos e Organizar), muda só a altura.
 - **Grupos dentro de grupos.** Solte um grupo em cima de outro e ele se encaixa nas colunas. Minimize o que não está
   usando: só o nome fica à vista.
 - **Organiza sozinho, se você quiser.** O botão *Organizar* separa tudo em poucas categorias largas (Arte, Música,

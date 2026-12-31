@@ -5,7 +5,7 @@
  * esquerda para a direita). Dentro de um grupo, cada cartão fica na coluna em que a pessoa pôs: mover um não troca
  * os outros de coluna. Organizar de novo sem mudar nada não mexe em nada.
  */
-import { CARD_W, foldedOver, footOf, GROUP_HEAD, groupOf, hold, isGroup, placeInGroup, type Box, type Doc, type Group, type Item, type Node, type Pin, type Stroke } from "./model";
+import { CARD_W, foldedOver, footOf, GROUP_HEAD, groupOf, hold, isGroup, placeInGroup, strokeHeight, type Box, type Doc, type Group, type Item, type Node, type Pin, type Stroke } from "./model";
 import { keepCorner } from "./pose";
 
 const GAP = 20;
@@ -80,7 +80,8 @@ function plan(doc: Doc, height: Height) {
         if (units(o) !== span) for (const k of kids.get(o.id)!) k.flow = true;
         o.w = span * step - INNER;
         o.h = o.folded !== undefined ? GROUP_HEAD : tall(o, fill(o, span, tall));
-      } else o.w = o.type === "stroke" ? Math.min(o.w, w) : w;
+      } else if (o.type !== "stroke") o.w = w;
+      else if (o.w > w) { if (o.h) o.h = Math.round((o.h * w) / o.w); o.w = w; }
       const own = o.w, h = isGroup(o) ? o.h : Math.round(height(o, own));
       if (o.rot) {
         // Girado, pede o espaço da caixa em volta. Uma inclinação leve não ocupa outra coluna.
@@ -133,7 +134,7 @@ export function tidyInside(doc: Doc, height: Height, grow = false) {
       push(o, was);
     }
   };
-  const tall = (g: Group, need: number) => (grow || empty(g) ? Math.max(g.h, back.get(g)!, need) : Math.max(110, need));
+  const tall = (g: Group, need: number) => (grow || empty(g) ? Math.max(g.h, back.get(g)!, need) : Math.max(110, need, g.tall ?? 0));
   for (const g of reading(roots)) {
     if (g.folded !== undefined) continue;
     const old = box(g), was = g.h;
@@ -192,7 +193,7 @@ export function tidy(doc: Doc, height: Height, shape = 2.4, folding = false) {
   // 1. Largura em colunas inteiras e altura no tamanho do conteúdo.
   for (const g of groups) {
     g.w = units(g) * UNIT - GAP;
-    if (g.folded === undefined) g.h = Math.max(140, fill(g, units(g), (_, need) => Math.max(100, need)));
+    if (g.folded === undefined) g.h = Math.max(140, g.tall ?? 0, fill(g, units(g), (inner, need) => Math.max(100, need, inner.tall ?? 0)));
   }
 
   // 2. Quantas colunas: o quadro na proporção da tela.
@@ -243,7 +244,7 @@ function anchors(strokes: Stroke[], pins: Pin[], groups: Group[], height: Height
   if (!strokes.length) return [];
   const boxes = [...pins.map((on) => ({ on: on as Node, x: on.x, y: on.y, w: on.w, h: height(on, on.w) })), ...groups.sort((a, b) => a.w * a.h - b.w * b.h).map((on) => ({ on: on as Node, x: on.x, y: on.y, w: on.w, h: on.h }))];
   return strokes.flatMap((stroke) => {
-    const x = stroke.x + stroke.w / 2, y = stroke.y + (stroke.w * stroke.bh) / (stroke.bw || 1) / 2;
+    const x = stroke.x + stroke.w / 2, y = stroke.y + strokeHeight(stroke) / 2;
     const b = boxes.find((o) => !(stroke.in === "" && (isGroup(o.on) || o.on.in)) && x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h);
     return b ? [{ stroke, on: b.on, dx: stroke.x - b.x, dy: stroke.y - b.y }] : [];
   });

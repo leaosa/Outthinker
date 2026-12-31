@@ -142,7 +142,16 @@ textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 2px
 .thumb.paper svg.ink { width: 100%; height: 100%; padding: 6px; }
 .thumb .picture { position: absolute; left: 0; top: 50%; width: 100%; transform: translateY(-50%); border-radius: 0; }
 .picture { position: relative; overflow: hidden; border-radius: 8px; }
-.picture > img, .picture > video, .picture > canvas { position: absolute; display: block; max-width: none; }
+.whole { position: absolute; inset: 0; }
+.whole > * { position: absolute; display: block; max-width: none; }
+/* Altura escolhida pela pessoa: a imagem preenche o que sobra, sem deformar. */
+.free { display: flex; flex-direction: column; }
+.free > * { flex: none; }
+.free > .link-out { align-self: flex-start; }
+.free > :is(.play, .thumb, .picture) { flex: 1 0 60px; aspect-ratio: auto !important; }
+.free > .play > .thumb { position: absolute; inset: 0; aspect-ratio: auto; }
+.free > .picture { container-type: size; }
+.free > .picture > .whole { inset: 50% auto auto 50%; translate: -50% -50%; width: max(100cqw, 100cqh * var(--a)); aspect-ratio: var(--a); }
 img { transition: opacity 0.42s ease-out; }
 img.loading { opacity: 0; }
 .round-mark { position: absolute; right: 8px; bottom: 8px; width: 38px; height: 38px; min-height: 0; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgb(255 255 255 / 92%); color: #5a56cf; }
@@ -199,13 +208,18 @@ img.loading { opacity: 0; }
 .group:is(.chosen, .picked), .item:is(.chosen, .picked) > :first-child { outline: calc(2px * var(--k)) solid var(--accent); outline-offset: 0; }
 .knob { position: absolute; width: 12px; height: 12px; border: 2px solid var(--accent); border-radius: 4px; background: #fff; pointer-events: auto; touch-action: none; scale: var(--k); }
 .knob::after { content: ""; position: absolute; inset: -8px; }
+.knob.n, .knob.s { left: calc(50% - 11px); width: 22px; height: 8px; cursor: ns-resize; }
+.knob.e, .knob.w { top: calc(50% - 11px); width: 8px; height: 22px; cursor: ew-resize; }
+.knob.n { top: -4px; } .knob.s { bottom: -4px; } .knob.e { right: -4px; } .knob.w { left: -4px; }
+/* Pequeno na tela: só os cantos, para as alças não se cobrirem. */
+.frame.slim .knob.n, .frame.slim:not(.fixed) .knob.s, .frame.short .knob:is(.e, .w) { display: none; }
 .knob.nw { left: -6px; top: -6px; cursor: nwse-resize; }
 .knob.ne { right: -6px; top: -6px; cursor: nesw-resize; }
 .knob.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
 .knob.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .knob.turn { left: calc(50% - 7px); bottom: -7px; translate: 0 calc(24px * var(--k)); width: 14px; height: 14px; border-radius: 50%; cursor: grab; }
-.frame.fixed .knob:not(.turn), .board.auto .frame:not([data-kind="stroke"]) .knob:not(.turn) { display: none; }
-@media (pointer: coarse) { .knob::after { inset: -16px; } }
+.frame.fixed .knob:not(.turn, .s), .frame.folded .knob:not(.turn) { display: none; }
+@media (pointer: coarse) { .knob::after { inset: -16px; } .knob.turn { translate: 0 calc(34px * var(--k)); } }
 .guides { position: absolute; z-index: 8; pointer-events: none; }
 /* Arrastando num grupo: os outros deslizam para abrir espaço. */
 .sorting > .item:not(.dragging), .sorting > .group:not(.dragging) { transition: left 0.2s var(--ease), top 0.2s var(--ease), height 0.2s var(--ease), box-shadow 0.16s; }

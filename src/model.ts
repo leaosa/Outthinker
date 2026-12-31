@@ -23,6 +23,8 @@ interface Base {
   x: number;
   y: number;
   w: number;
+  /** Altura escolhida pela pessoa. Sem ela, vale a do conteúdo. Um texto maior que ela continua inteiro. */
+  h?: number;
   /** Giro em graus. */
   rot?: number;
   /** Grupo onde está, guardado só enquanto ele (ou um grupo em volta) está minimizado: aí a posição não diz nada. */
@@ -59,6 +61,8 @@ export type Pin = Exclude<Item, Stroke>;
 export interface Group { id: string; name: string; color: string; x: number; y: number; w: number; h: number;
   /** Minimizado: só o cabeçalho aparece. Guarda a altura que ele volta a ter. */
   folded?: number;
+  /** Altura escolhida pela pessoa: o grupo só passa dela quando o conteúdo pede. */
+  tall?: number;
   /** Giro em graus, em volta do centro, com tudo que está dentro (ver pose.ts). */
   rot?: number;
   /** Acabou de abrir: a altura a que volta quando o quadro for arrumado. */
@@ -190,8 +194,12 @@ export function wordsOf(o: Item): string {
 
 const lines = (text: string, char: number, w: number) => text.split("\n").reduce((s, l) => s + Math.max(1, Math.ceil((l.length * char) / Math.max(40, w))), 0);
 
+/** Altura de um desenho numa largura: a escolhida, ou a da proporção original. */
+export const strokeHeight = (o: Stroke, w = o.w) => (o.h ? (o.h * w) / (o.w || 1) : (w * o.bh) / (o.bw || 1));
 /** Altura estimada, usada enquanto o item não foi medido na tela. */
 export function heightOf(o: Item, w = o.w): number {
+  if (o.type === "stroke") return Math.round(strokeHeight(o, w));
+  if (o.h) { const { h, ...free } = o; return o.type === "note" || o.type === "text" ? Math.max(h!, heightOf(free as Item, w)) : h!; }
   const inner = w - 16;
   const why = (t: string) => (t ? lines(t, 8, inner) * 20 + 7 : 0);
   switch (o.type) {
@@ -200,7 +208,6 @@ export function heightOf(o: Item, w = o.w): number {
     case "note": return 28 + lines(o.text, 9.4, w - 30) * 24;
     case "text": return Math.round(24 + lines(o.md, o.size * 0.52, w - 28) * o.size * 1.4);
     case "image": { const c = o.crop ?? { w: 1, h: 1 }; return Math.round((inner * o.nh * c.h) / (o.nw * c.w || 1) + 16 + why(o.why)); }
-    case "stroke": return Math.round((o.w * o.bh) / (o.bw || 1));
     default: return 60;
   }
 }
