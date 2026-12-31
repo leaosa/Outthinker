@@ -192,7 +192,7 @@ const ui: Ui = {
 };
 ui.height = measurer(ui);
 measureNames(nameMeasurer());
-/** A mudança em curso é só abrir ou minimizar um grupo: ele não pode sair do lugar (ver tidy.ts). */
+/** A mudança em curso é só de altura (abrir ou minimizar um grupo, conferir um quadro que abriu): nada pode sair do lugar (ver tidy.ts). */
 let folding = false;
 store.tidy = (doc) => (doc.auto ? tidy(doc, ui.height, ui.compact ? 0.6 : 2.4, folding) : tidyInside(doc, ui.height));
 let afterRender: (() => void) | null = null;
@@ -729,7 +729,7 @@ function plusMenu() {
     { icon: "saveAs", text: "Salvar uma cópia", run: () => void menu.exportCopy() },
   ]);
 }
-function togglePreviews() { flip("previews"); say(settings.previews ? "Os links mostram imagem e resumo." : "Os links mostram só o título, e o app não busca prévias."); }
+function togglePreviews() { resized = true; flip("previews"); say(settings.previews ? "Os links mostram imagem e resumo." : "Os links mostram só o título, e o app não busca prévias."); }
 const tellUpdate = (text: string, url?: string) => (url ? say(text, "Ver", () => ui.open(url)) : say(text));
 
 // ---- tela ----
@@ -780,7 +780,11 @@ function render() {
   document.body.classList.toggle("no-titlebar", !settings.titlebar);
   const free = onBoard();
   document.body.classList.toggle("free", free);
-  if (resized || (opened && !store.doc.auto && store.doc.groups.length)) store.live(store.tidy);
+  if (resized || (opened && (store.doc.auto || store.doc.groups.length))) {
+    folding = !resized; // só conferindo as alturas: a quantidade de colunas fica como está
+    store.live(store.tidy);
+    folding = false;
+  }
   resized = opened = false;
   ui.hints = new Map(inboxOf(ui).slice(0, 40).flatMap((o) => { const g = suggest(store.doc, o); return g ? [[o.id, g] as const] : []; }));
   renderName();
@@ -966,7 +970,7 @@ const letter = Promise.race([document.fonts.load("18px Excalifont").catch(() => 
 await Promise.all([store.load(), loadMeaning("/sentidos.bin"), letter]);
 if (store.problem) say(store.problem);
 render();
-void document.fonts.ready.then(() => { opened = true; refresh(); });
+document.fonts.addEventListener("loadingdone", () => { opened = true; refresh(); });
 window.__shareImage = (type, chunk, last) => {
   arriving.push(fromBase64(chunk));
   if (last) { arrived.push(new File(arriving as BlobPart[], "compartilhado", { type })); arriving = []; }

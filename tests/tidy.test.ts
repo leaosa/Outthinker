@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyDoc, contentsOf, groupOf, membersOf, newNote, newStroke, newVideo, placeInGroup, renameGroup, shownW, toggleFold, type Doc, type Item } from "../src/model";
+import { emptyDoc, contentsOf, groupOf, membersOf, newNote, newStroke, newText, newVideo, placeInGroup, renameGroup, shownW, toggleFold, type Doc, type Item } from "../src/model";
 import { heightOf, strokeHeight } from "../src/model";
 import { pose, spin, trim, turn } from "../src/pose";
 import { landing, tidy, tidyInside, type Height } from "../src/tidy";
@@ -34,6 +34,16 @@ describe("organizar", () => {
     const once = JSON.stringify(d);
     tidy(d, height);
     expect(JSON.stringify(d)).toBe(once);
+  });
+
+  it("numa coluna, um texto sem quebra de linha volta a quebrar; solto, fica como está", () => {
+    const d = emptyDoc(), inner = newText({ wrap: false, placed: true, x: 17, y: 60 }), loose = newText({ wrap: false, placed: true, x: 900, y: 60 });
+    d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w: 460, h: 300 });
+    d.items.push(inner, loose);
+    tidyInside(d, height);
+    expect([inner.wrap, loose.wrap]).toEqual([true, false]);
+    tidy(d, height);
+    expect(loose.wrap).toBe(true);
   });
 
   it("cartão solto num grupo entra nele, e o grupo cresce para caber", () => {

@@ -19,6 +19,8 @@ export type Height = (o: Item, w: number) => number;
 interface At { x: number; y: number }
 
 export const byReading = <T extends At>(list: T[]) => [...list].sort((a, b) => a.y - b.y || a.x - b.x);
+/** Numa coluna, um texto sem quebra de linha passaria por cima da coluna do lado. */
+const wrapped = (n: Node) => { if (!isGroup(n) && n.type === "text" && !n.wrap) n.wrap = true; };
 const isPin = (o: Item): o is Pin => o.type !== "stroke";
 
 export const units = (g: { w: number }) => Math.max(1, Math.round((g.w + GAP) / UNIT));
@@ -79,6 +81,7 @@ function plan(doc: Doc, height: Height) {
     const list = kids.get(g.id)!.filter((o) => isGroup(o) || isPin(o) || fresh.has(o));
     for (const o of [...list.filter((o) => !o.flow), ...list.filter((o) => o.flow)]) {
       let span = spanOf(o, g, cols), c = columnOf(o, g, cols);
+      wrapped(o);
       const top = (c: number) => Math.max(...bottoms.slice(c, c + span));
       if (isGroup(o)) {
         if (units(o) !== span) for (const k of kids.get(o.id)!) k.flow = true;
@@ -205,7 +208,7 @@ export function tidy(doc: Doc, height: Height, shape = 2.4, folding = false) {
   }
 
   // 2. Quantas colunas: o quadro na proporção da tela.
-  for (const o of loose) if (!o.wide) o.w = CARD_W;
+  for (const o of loose) { if (!o.wide) o.w = CARD_W; wrapped(o); }
   const heights = new Map(loose.map((o) => [o, Math.round(foot(o).h)]));
   // Um grupo minimizado conta aberto, para abrir e fechar não mudar a quantidade de colunas.
   const inside = (g: Group): number => (g.folded ?? g.h) + doc.groups.reduce((s, o) => s + (o.in === g.id && o.folded !== undefined ? ((o.folded - GROUP_HEAD) * o.w) / g.w : 0), 0);

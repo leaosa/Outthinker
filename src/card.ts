@@ -194,8 +194,8 @@ export function measurer(ui: Ui): (o: Item, w: number) => number {
   bench.setAttribute("aria-hidden", "true");
   document.body.append(bench);
   const known = new Map<string, number>();
-  // A letra manuscrita pode chegar depois da primeira medida.
-  void document.fonts.ready.then(() => known.clear());
+  // Uma letra que chega depois muda as alturas: o que foi medido antes não vale mais.
+  document.fonts.addEventListener("loadingdone", () => known.clear());
   return (o, w) => {
     if (o.type === "stroke") return strokeHeight(o, w);
     // Com altura escolhida, mede-se só o mínimo que o conteúdo pede.
