@@ -5,6 +5,7 @@ import { icon } from "./icons";
 import { byGroup, contentsOf, count, dayLabel, dayOf, freeSpot, groupColor, groupTree, GROUP_W, isGroup, matches, newest, newId, nextColor, wordsOf, type Group, type Item } from "./model";
 import { inboxCells, inboxOf, placeAllButton } from "./panel";
 import { byReading } from "./tidy";
+import { trashLink } from "./trash";
 import type { Ui } from "./ui";
 
 /** Cartão que abre a prévia ao tocar fora da miniatura, e o menu ao segurar. */
@@ -68,7 +69,7 @@ export function grid(ui: Ui): HTMLElement {
       waiting ? el("div", "cells", ...inboxCells(ui, 30)) : el("p", "muted", "Em qualquer app, toque em Compartilhar e escolha o Outthinker."), placeAllButton(ui)),
     ...shelves, naming && nameField(ui),
     ...[...byDay].flatMap(([d, items]) => [el("h2", "day", dayLabel(d)), pins(ui, items)]),
-    loose.length > shown && button("Mostrar mais", () => { shown += PAGE; ui.refresh(); }, "wide"));
+    loose.length > shown && button("Mostrar mais", () => { shown += PAGE; ui.refresh(); }, "wide"), trashLink(ui));
 }
 
 export function newShelf(ui: Ui) { naming = true; ui.refresh(); }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkDoc, clock, CARD_W, dayLabel, emptyDoc, freeSpot, groupOf, heightOf, isFree, matches, membersOf, newNote, newPage, newStroke, newVideo, parseDoc, placeInGroup, readTakeout, removeAll, titleOf, toggleFold, wordsOf } from "../src/model";
+import { checkDoc, clock, CARD_W, dayLabel, emptyDoc, freeSpot, groupOf, heightOf, isFree, matches, membersOf, newNote, newPage, newStroke, newVideo, parseDoc, placeInGroup, readTakeout, removeAll, restore, titleOf, toggleFold, wordsOf } from "../src/model";
 import { tidyInside } from "../src/tidy";
 
 const group = (id: string, x = 0, y = 0, w = 460, h = 300) => ({ id, name: id, color: "roxo", x, y, w, h });
@@ -50,6 +50,39 @@ describe("grupos", () => {
     expect(removeAll(d, ["fora"])).toHaveLength(5);
     expect(d.groups.map((g) => g.id)).toEqual(["outro"]);
     expect(d.items).toEqual([loose, other, inbox]);
+  });
+  it("a lixeira devolve o grupo com tudo dentro, com os cartões nos mesmos grupos", () => {
+    const d = emptyDoc(), at = (x: number, y: number) => newNote({ x, y, placed: true });
+    d.groups.push(group("fora", 0, 0, 480, 600), group("dentro", 17, 200, 440, 300));
+    const [a, b] = [at(17, 60), at(34, 260)];
+    d.items.push(a, b);
+    removeAll(d, ["fora", a.id]);
+    expect(d.trash).toHaveLength(1);
+    const back = parseDoc(JSON.stringify(d));
+    // Outro grupo ocupou o lugar: o que volta não cai em cima dele nem se mistura.
+    back.groups.push(group("novo", 0, 0, 480, 600));
+    restore(back, back.trash![0].id);
+    tidyInside(back, heightOf);
+    expect(back.trash).toEqual([]);
+    const home = (id: string) => groupOf(back, [...back.groups, ...back.items].find((n) => n.id === id)!)?.id;
+    expect([home("fora"), home("dentro"), home(a.id), home(b.id)]).toEqual([undefined, "fora", "fora", "dentro"]);
+    expect(membersOf(back, back.groups.find((g) => g.id === "novo")!)).toEqual([]);
+  });
+  it("um cartão volta para o grupo dele; sem o grupo, volta solto", () => {
+    const d = emptyDoc(), note = newNote({ x: 20, y: 60, placed: true }), wait = newNote();
+    d.groups.push(group("g"));
+    d.items.push(note, wait);
+    removeAll(d, [note.id]);
+    removeAll(d, [wait.id]);
+    const other = structuredClone(d);
+    Object.assign(d.groups[0], { x: 3000, y: 900 });
+    for (const t of [...d.trash!]) restore(d, t.id);
+    tidyInside(d, heightOf);
+    expect(groupOf(d, d.items.find((o) => o.id === note.id)!)?.id).toBe("g");
+    expect(d.items.find((o) => o.id === wait.id)!.placed).toBe(false);
+    other.groups = [];
+    restore(other, other.trash![1].id);
+    expect(other.items).toMatchObject([{ id: note.id, x: 20, y: 60, placed: true }]);
   });
   it("acha espaço livre fora dos grupos", () => {
     const d = emptyDoc();

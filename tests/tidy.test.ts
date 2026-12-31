@@ -176,6 +176,21 @@ describe("grupo dentro de grupo", () => {
     });
   });
 
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])("árvore %i: abrir e minimizar não tira o grupo do lugar", (seed) => {
+    for (const run of [(d: Doc, folding = false) => tidy(d, height, 2.4, folding), (d: Doc) => tidyInside(d, height)]) {
+      const d = nest(seed);
+      run(d);
+      for (const g of [...d.groups, ...d.groups]) {
+        if (g.in) continue; // escondido num minimizado
+        const up = groupOf(d, g) ?? { x: 0, y: 0 }, at = [g.x - up.x, g.y - up.y];
+        toggleFold(d, g);
+        run(d, true);
+        expect([g.x - up.x, g.y - up.y]).toEqual(at);
+        expect(apart(d.groups.filter((o) => !groupOf(d, o)))).toBe(true);
+      }
+    }
+  });
+
   it("abrir de novo empurra o que ocupou o lugar", () => {
     const d = emptyDoc(), g = { id: "g", name: "", color: "roxo", x: 0, y: 0, w: 460, h: 400 };
     d.groups.push(g);

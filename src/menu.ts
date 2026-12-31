@@ -66,6 +66,7 @@ export class BoardMenu {
       action("newBoard", "Novo quadro", "Ctrl+N", () => void this.create()),
       action("open", "Abrir arquivo .board", "Ctrl+O", this.pickFile),
       action("saveAs", "Salvar uma cópia", "Ctrl+Shift+S", () => { this.close(); void this.exportCopy(); }),
+      action("trash", "Lixeira deste quadro", "X", () => { this.close(); this.ui.showTrash(true); }),
       el("p", "muted", "O quadro se salva sozinho neste aparelho. A cópia abre no Windows, no Linux e no Android. Soltar um arquivo na janela também abre."));
   }
 

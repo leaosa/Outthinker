@@ -20,6 +20,8 @@ export interface Ui {
   picked: Set<string>;
   /** Item do quadro com os detalhes abertos no painel. */
   detail: string | null;
+  /** A lixeira está aberta no painel. */
+  trash: boolean;
   /** Nota com o texto em edição. */
   editing: string | null;
   /** Item de "Para organizar" → grupo sugerido. Refeito a cada desenho da tela. */
@@ -46,6 +48,11 @@ export interface Ui {
   /** Volta para "Para organizar". */
   unplace(item: Item): void;
   remove(kind: Selected["kind"], id: string): void;
+  showTrash(on: boolean): void;
+  /** Tira da lixeira e põe de volta no quadro. */
+  restore(id: string): void;
+  /** Apaga de vez um da lixeira, ou todos. */
+  purge(id?: string): void;
   copy(item: Item): void;
   /** Muda a ordem de empilhar. */
   stack(item: Item, front: boolean): void;

@@ -106,6 +106,13 @@ export function playButton(ui: Ui, v: Video): HTMLElement {
   return play;
 }
 
+/** Marca ou desmarca uma tarefa de um texto ou de uma nota. */
+const tick = (ui: Ui, id: string, i: number) => ui.store.change((d) => {
+  const o = d.items.find((x) => x.id === id);
+  if (o?.type === "text") o.md = toggleTask(o.md, i);
+  else if (o?.type === "note") o.text = toggleTask(o.text, i);
+});
+
 export function card(ui: Ui, o: Item): HTMLElement {
   switch (o.type) {
     case "video":
@@ -119,11 +126,11 @@ export function card(ui: Ui, o: Item): HTMLElement {
       return el("article", "card", settings.previews && !!o.image && pageImage(ui, o), el("h4", "", titleOf(o)), settings.previews && !!o.desc && el("p", "desc", o.desc), link, o.why && el("p", "why", o.why));
     }
     case "note": {
-      const node = el("article", "note", ui.editing === o.id ? noteArea(ui, o) : el("p", "", o.text));
+      const node = el("article", "note", ui.editing === o.id ? noteArea(ui, o) : markdown(o.text, (i) => tick(ui, o.id, i)));
       node.style.background = NOTE_COLORS[o.color] ?? NOTE_COLORS.amarelo;
       return node;
     }
-    case "text": return el("article", "card text", textBody(o, (i) => ui.store.change((d) => { const t = d.items.find((x) => x.id === o.id); if (t?.type === "text") t.md = toggleTask(t.md, i); })));
+    case "text": return el("article", "card text", textBody(o, (i) => tick(ui, o.id, i)));
     case "image": return el("article", "card", picture(ui, o), o.why && el("p", "why", o.why));
     case "stroke": return el("article", "drawing", strokeNode(o));
     default: return el("article", "card", el("p", "desc", "Este item é de uma versão mais nova do app."));

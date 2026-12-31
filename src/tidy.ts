@@ -146,8 +146,12 @@ export function landing(doc: Doc, still: Doc, n: Node, g: Group, height: Height)
   return { x: g.x + PAD + col * step + ((span * step - INNER) - n.w) / 2, y, key: `${g.id}/${col}/${next?.id ?? ""}` };
 }
 
-/** `shape` é a proporção da tela (largura por altura): o quadro inteiro deve caber bem nela. */
-export function tidy(doc: Doc, height: Height, shape = 2.4) {
+/**
+ * `shape` é a proporção da tela (largura por altura): o quadro inteiro deve caber bem nela. Com `folding`, alguém só
+ * abriu ou minimizou um grupo: a quantidade de colunas fica como está, e ele não sai do lugar.
+ */
+export function tidy(doc: Doc, height: Height, shape = 2.4, folding = false) {
+  const before = [...doc.groups, ...doc.items].filter((n) => !groupOf(doc, n) && (isGroup(n) || (n.placed && isPin(n)))).map((n) => Math.round((n.x + n.w + GAP) / UNIT));
   const { roots, loose: free, strokes, move, fill, finish } = plan(doc, height);
   const groups = byReading(roots), loose = byReading(free.filter(isPin));
   const tall = (o: Pin, w: number) => Math.round(height(o, w));
@@ -161,9 +165,11 @@ export function tidy(doc: Doc, height: Height, shape = 2.4) {
   // 2. Quantas colunas: o quadro na proporção da tela.
   for (const o of loose) delete o.rot;
   const heights = new Map(loose.map((o) => [o, tall(o, CARD_W)]));
-  const area = groups.reduce((s, g) => s + (g.w + GAP) * (g.h + BELOW), 0) + [...heights.values()].reduce((s, h) => s + UNIT * (h + GAP), 0);
+  // Um grupo minimizado conta aberto, para abrir e fechar não mudar a quantidade de colunas.
+  const inside = (g: Group): number => (g.folded ?? g.h) + doc.groups.reduce((s, o) => s + (o.in === g.id && o.folded !== undefined ? ((o.folded - GROUP_HEAD) * o.w) / g.w : 0), 0);
+  const area = groups.reduce((s, g) => s + (g.w + GAP) * (inside(g) + BELOW), 0) + [...heights.values()].reduce((s, h) => s + UNIT * (h + GAP), 0);
   const widest = Math.max(1, ...groups.map(units));
-  const cols = Math.max(shape > 1 ? 4 : 2, widest, Math.round(Math.sqrt(area * shape) / UNIT));
+  const cols = Math.max(shape > 1 ? 4 : 2, widest, folding ? Math.max(0, ...before) : Math.round(Math.sqrt(area * shape) / UNIT));
   const bottoms = Array(cols).fill(0) as number[];
 
   // 3. Grupos, sempre na mesma ordem de leitura em que estavam.

@@ -25,6 +25,9 @@ export class Board {
   readonly root = el("div", "board");
   private world = el("div", "world");
   private frame = el("div", "frame");
+  private chosen: HTMLElement | null = null;
+  /** O selecionado mudou de tamanho (texto digitado, letra que chegou): a barra acompanha. */
+  private sizes = new ResizeObserver(() => this.placeBar());
   private guides = el("div", "guides");
   private bar = el("div", "actions-bar glass");
   private shown = new Map<string, Shown>();
@@ -106,7 +109,7 @@ export class Board {
   }
 
   /** Largura do quadro que o painel flutuante não cobre. */
-  get room() { return this.root.clientWidth - (settings.panel && !this.ui.compact ? PANEL_W : 0); }
+  get room() { return this.root.clientWidth - ((settings.panel || this.ui.trash) && !this.ui.compact ? PANEL_W : 0); }
 
   /** Um espaço livre dentro da parte visível; sem nenhum, o primeiro livre a partir dela. */
   visibleSpot(w: number, h: number): Point {
@@ -181,8 +184,8 @@ export class Board {
   };
 
   /** Leva a vista até um item que está fora dela. */
-  reveal(o: Item) {
-    const b = foldedOver(this.ui.store.doc, o) ?? this.boxOf(o), a = this.toScreen(b), z = this.toScreen({ x: b.x + b.w, y: b.y + b.h });
+  reveal(o: Thing) {
+    const b = foldedOver(this.ui.store.doc, o) ?? (isGroup(o) ? o : this.boxOf(o)), a = this.toScreen(b), z = this.toScreen({ x: b.x + b.w, y: b.y + b.h });
     if (z.x > 80 && z.y > 90 && a.x < this.room - 40 && a.y < this.root.clientHeight - 40) return;
     this.ui.store.live(({ view }) => { view.x += this.room / 2 - (a.x + z.x) / 2; view.y += this.root.clientHeight / 2 - (a.y + z.y) / 2; });
     this.applyView(true);
@@ -243,7 +246,7 @@ export class Board {
       });
     }
     for (const [id, s] of this.shown) if (!used.has(id)) { s.node.remove(); this.shown.delete(id); }
-    order.push(this.guides, this.frame);
+    order.push(this.guides);
     order.forEach((node, i) => { if (this.world.children[i] !== node) this.world.insertBefore(node, this.world.children[i] ?? null); });
     while (this.world.children.length > order.length) this.world.lastChild!.remove();
 
@@ -329,7 +332,7 @@ export class Board {
       const b = (...nodes: (Node | false)[]) => this.bar.append(...nodes.filter((n): n is Node => !!n));
       if (o.type === "note") b(swatches(Object.entries(NOTE_COLORS), o.color, (color) => change((n) => { if (n.type === "note") n.color = color; })), iconButton("edit", "Editar (duplo clique)", () => { ui.editing = o.id; ui.refresh(); }));
       if (o.type === "text") b(iconButton("edit", "Editar (duplo clique)", () => ui.editText(o)));
-      if (!ui.compact && (o.type === "video" || o.type === "page" || o.type === "image")) b(iconButton("note", "Por que guardei isto?", () => { ui.detail = o.id; setting({ panel: true }); ui.refresh(); }));
+      if (!ui.compact && (o.type === "video" || o.type === "page" || o.type === "image")) b(iconButton("note", "Por que guardei isto?", () => { ui.detail = o.id; ui.trash = false; setting({ panel: true }); ui.refresh(); }));
       if (o.type === "image") {
         if (hasText(o.src)) b(iconButton("scan", "Ler o texto da imagem", () => void ui.readImage(o.id)));
         b(iconButton("crop", "Recortar (duplo clique)", () => ui.cropImage(o.id)));
@@ -360,18 +363,35 @@ export class Board {
     return o?.placed ? { x: o.x, y: o.y, w: node?.offsetWidth || o.w, h: node?.offsetHeight || this.ui.height(o, o.w), rot: o.rot ?? 0 } : null;
   }
 
+  /**
+   * O contorno é do próprio cartão (ver .chosen no CSS) e as alças ficam dentro dele. Assim os dois têm sempre o
+   * tamanho, o giro e a camada exatos do que está selecionado, também enquanto ele cresce ou desliza.
+   */
+  private mark() {
+    const { ui } = this, s = ui.selected;
+    const node = s && ui.tool !== "draw" && ui.picked.size < 2 ? this.shown.get(s.id)?.node ?? null : null;
+    if (node === this.chosen && (!node || this.frame.parentElement === node)) return;
+    this.chosen?.classList.remove("chosen");
+    this.sizes.disconnect();
+    this.chosen = node;
+    this.frame.remove();
+    if (!node) return;
+    node.classList.add("chosen");
+    node.append(this.frame);
+    this.sizes.observe(node);
+  }
+
   private placeBar() {
     const b = this.selectedBox();
-    this.frame.hidden = !b || this.ui.tool === "draw" || this.ui.picked.size > 1;
+    this.mark();
     if (!b) return;
-    Object.assign(this.frame.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px`, rotate: `${b.rot}deg` });
     if (this.bar.hidden) return;
     // Caixa na tela, já contando o giro.
     const { scale } = this.ui.store.doc.view, a = (b.rot * Math.PI) / 180;
     const h = (Math.abs(b.w * Math.sin(a)) + Math.abs(b.h * Math.cos(a))) * scale;
     const c = this.toScreen({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
-    const mine = { w: this.bar.offsetWidth, h: this.bar.offsetHeight }, over = c.y - h / 2 - mine.h - 14;
-    const low = this.root.clientHeight - mine.h - (this.ui.compact ? 74 : 64), min = this.ui.compact ? 8 : 80;
+    const mine = { w: this.bar.offsetWidth, h: this.bar.offsetHeight }, over = c.y - h / 2 - mine.h - (this.frame.dataset.kind === "group" && scale < FAR ? 28 : 14); // de longe, o nome do grupo passa da borda
+    const low = this.root.clientHeight - mine.h - (this.ui.compact ? 74 : 64), min = 80;
     const y = over >= min ? over : Math.min(low, Math.max(min, c.y + h / 2 + (this.frame.dataset.kind === "group" ? 14 : 44)));
     this.bar.style.left = `${Math.round(Math.max(8, Math.min(this.room - mine.w - 8, c.x - mine.w / 2)))}px`;
     this.bar.style.top = `${Math.round(y)}px`;

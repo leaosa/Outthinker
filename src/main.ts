@@ -10,9 +10,10 @@ import { TextEditor } from "./editor";
 import { icon } from "./icons";
 import { decodeDataUrl, isVideoFile, mediaUrl, mimeOf, readMedia, saveMedia } from "./media";
 import { BoardMenu } from "./menu";
-import { boardName, CARD_W, contentsOf, count, freeSpot, fold, groupOf, hostOf, isGroup, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, removeAll, titleOf, toggleFold, wordsOf, type Doc, type Item, type Node } from "./model";
+import { boardName, CARD_W, contentsOf, count, freeSpot, fold, groupOf, hostOf, isGroup, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, removeAll, restore, titleOf, toggleFold, wordsOf, type Doc, type Item, type Node } from "./model";
 import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
 import { ALL_MAX, details, inbox, inboxOf } from "./panel";
+import { trashPanel } from "./trash";
 import { Popup, shortcuts, type Entry } from "./popup";
 import { loadMeaning } from "./meaning";
 import { download, getPreview, videoAbout, videoInfo } from "./preview";
@@ -34,7 +35,7 @@ const stage = el("main", "stage");
 const scroll = el("div", "scroll");
 const side = el("aside", "panel glass");
 const scrim = el("div", "scrim");
-scrim.addEventListener("click", () => ui.deselect());
+scrim.addEventListener("click", () => (ui.trash ? ui.showTrash(false) : ui.deselect()));
 const status = el("footer", "status");
 const toast = el("div", "toast");
 toast.setAttribute("role", "status");
@@ -53,6 +54,7 @@ const ui: Ui = {
   selected: null,
   picked: new Set(),
   detail: null,
+  trash: false,
   editing: null,
   hints: new Map(),
   height: () => 0,
@@ -137,6 +139,20 @@ const ui: Ui = {
     if (ui.selected?.id === id) ui.selected = null;
     erase([id]);
   },
+  showTrash(on) { Object.assign(ui, { trash: on, detail: null }); if (on) { ui.selected = null; ui.picked.clear(); } refresh(); },
+  restore(id) {
+    let back: Node | null = null;
+    store.change((d) => { back = restore(d, id, ui.height); });
+    if (!back) return;
+    const now = back as Node, waits = !isGroup(now) && !now.placed;
+    if (onBoard() && !waits) afterRender = () => board.reveal(now);
+    say(waits ? "De volta em Para organizar." : "De volta no quadro.", "Desfazer", store.undo);
+  },
+  purge(id) {
+    const n = id ? 1 : store.doc.trash?.length ?? 0;
+    store.change((d) => { d.trash = id ? d.trash?.filter((t) => t.id !== id) : []; });
+    if (n) say(id ? "Apagado de vez." : "Lixeira vazia.", "Desfazer", store.undo);
+  },
   copy: (item) => void copyItem(item),
   stack(item, front) {
     store.change((d) => { const o = d.items.find((i) => i.id === item.id); if (o) { toFront(d.items, o); if (!front) d.items.unshift(d.items.pop()!); } });
@@ -144,7 +160,9 @@ const ui: Ui = {
   fold(id) {
     const g = store.doc.groups.find((o) => o.id === id);
     if (!g) return;
+    folding = true;
     store.change((d) => toggleFold(d, g));
+    folding = false;
   },
   toggleGif(id) {
     if (!settings.gifs) { setting({ gifs: true }); patch(id, (o) => { if (o.type === "image") delete o.paused; }); refresh(); }
@@ -161,10 +179,14 @@ const ui: Ui = {
   say,
 };
 ui.height = measurer(ui);
-store.tidy = (doc) => (doc.auto ? tidy(doc, ui.height, ui.compact ? 0.6 : 2.4) : tidyInside(doc, ui.height));
+/** A mudança em curso é só abrir ou minimizar um grupo: ele não pode sair do lugar (ver tidy.ts). */
+let folding = false;
+store.tidy = (doc) => (doc.auto ? tidy(doc, ui.height, ui.compact ? 0.6 : 2.4, folding) : tidyInside(doc, ui.height));
 let afterRender: (() => void) | null = null;
 /** Chegou um título ou imagem: o cartão mudou de altura e as colunas precisam se ajustar. */
 let resized = false;
+/** Um quadro acabou de abrir: a letra deste aparelho pode dar outra altura aos cartões, e os grupos acompanham. */
+let opened = true;
 
 const board = new Board(ui);
 board.newNote = (at) => createNote(ui, { x: at.x - 20, y: at.y - 20 });
@@ -174,7 +196,7 @@ let relay: string | null = null;
 const watch = new Watch(ui, (yt) => ui.open(watchUrl(yt)), () => relay);
 const popup = new Popup();
 const receive = new Receive(ui, popup, (items) => {
-  if (items.some((o) => !o.placed) && !ui.compact) setting({ panel: true });
+  if (items.some((o) => !o.placed) && !ui.compact) { ui.trash = false; setting({ panel: true }); }
   const o = items.find((i) => i.placed);
   if (o && onBoard()) afterRender = () => board.reveal(o);
   say(items.length > 1 ? `${count(items.length)} guardados.` : o ? "Guardado no quadro." : "Guardado em Para organizar.", "Desfazer", store.undo);
@@ -187,7 +209,8 @@ function bring(text: string, files: Blob[]) {
 }
 const sketch = new Sketch((o) => { store.change((d) => { Object.assign(o, freeSpot(d, o.w, o.bh, { x: 0, y: 0 }, ui.height)); d.items.push(o); }); say("Desenho guardado no quadro.", "Desfazer", store.undo); });
 const menu = new BoardMenu(ui, () => {
-  Object.assign(ui, { selected: null, detail: null, editing: null, tool: "select" });
+  Object.assign(ui, { selected: null, detail: null, trash: false, editing: null, tool: "select" });
+  opened = true;
   panelScroll.clear();
   asked.clear();
   readOnce.clear();
@@ -297,7 +320,7 @@ function erase(ids: string[]) {
   store.change((d) => { gone = removeAll(d, ids); });
   const groups = gone.filter(isGroup).length, items = gone.length - groups;
   const what = [groups && `${groups} ${groups === 1 ? "grupo" : "grupos"}`, items && count(items)].filter(Boolean).join(" e ");
-  if (what) say(`${what} ${gone.length === 1 ? "apagado" : "apagados"}.`, "Desfazer", store.undo);
+  if (what) say(`${what} na lixeira.`, "Desfazer", store.undo);
 }
 /** No automático, o que chega sem grupo entra antes de tudo que está solto. */
 const toTop = (list: Item[]) => list.forEach((o, i) => Object.assign(o, { x: i, y: -1e6, placed: true }));
@@ -417,7 +440,7 @@ async function add(c: Captured, at?: Point, shared = false): Promise<boolean> {
     ui.selected = { kind: "item", id: last.id };
     if (last.placed && onBoard()) afterRender = () => board.reveal(last);
   }
-  if (fresh.length && !at && !ui.compact) setting({ panel: true });
+  if (fresh.length && !at && !ui.compact) { ui.trash = false; setting({ panel: true }); }
   if (fresh.length) say(at || store.doc.auto ? "Guardado no quadro." : fresh.length > 1 ? `${count(fresh.length)} em Para organizar.` : "Guardado em Para organizar.", "Desfazer", store.undo);
   else if (seen) say("Isto já está guardado neste quadro.");
   else if (failed) say("Não consegui abrir esta imagem.");
@@ -589,12 +612,12 @@ function renderTools() {
       el("div", "", tool("select", "select", "Selecionar (V)"), tool("move", "move", "Mover o quadro (M)"), tool("text", "text", "Texto (T)"), tool("draw", "draw", "Desenho livre (D)")),
       el("div", "", iconButton("note", "Nota (N)", ui.addNote), iconButton("scan", "Nota a partir de um print (Shift+N)", fromPrint), image, tool("group", "group", "Grupo: arraste no quadro")),
       el("div", "", undo, redo),
-      ui.compact ? "" : el("div", "", iconButton("fit", "Ver o quadro inteiro (Shift+1)", board.fit)));
+      el("div", "", !ui.compact && iconButton("fit", "Ver o quadro inteiro (Shift+1)", board.fit), iconButton("trash", "Lixeira (X)", () => ui.showTrash(!ui.trash), ui.trash ? "on" : "")));
   }
   zoom.replaceChildren(iconButton("zoomOut", "Diminuir o zoom (Ctrl−)", () => board.zoomBy(1 / 1.2)), percent, iconButton("zoomIn", "Aumentar o zoom (Ctrl+)", () => board.zoomBy(1.2)), el("hr"),
     iconButton(settings.grid === "lines" ? "lines" : "dots", "Grade: nenhuma, pontos, linhas (Shift+G)", nextGrid, settings.grid === "none" ? "" : "on"),
     iconButton("magnet", "Ímã de alinhamento (G)", () => flip("snap"), settings.snap ? "on" : ""),
-    iconButton("panel", "Painel Para organizar (P)", () => flip("panel"), settings.panel ? "on" : ""));
+    iconButton("panel", "Painel Para organizar (P)", flipPanel, settings.panel && !ui.trash ? "on" : ""));
   renderOptions();
 }
 
@@ -615,6 +638,8 @@ function setText(change: Partial<TextStyle>) {
   renderOptions();
 }
 
+/** Com a lixeira aberta, o botão do painel volta para a lista. */
+const flipPanel = () => { if (!ui.trash) return flip("panel"); setting({ panel: true }); ui.showTrash(false); };
 const flip = (key: "snap" | "panel" | "previews" | "gifs" | "wrap" | "toolbar" | "titlebar") => { setting({ [key]: !settings[key] }); refresh(); };
 const nextGrid = () => { setting({ grid: GRIDS[(GRIDS.indexOf(settings.grid) + 1) % GRIDS.length] }); refresh(); };
 
@@ -653,7 +678,8 @@ function boardEntries(): Entry[] {
     { icon: "wrap", text: "Quebra automática", key: "Q", on: settings.wrap, run: () => setText({ wrap: !settings.wrap }) },
     { icon: "tidy", text: "Manter organizado", key: "O", on: !!store.doc.auto, run: ui.toggleAuto },
     null,
-    { icon: "panel", text: "Painel Para organizar", key: "P", on: settings.panel, run: () => flip("panel") },
+    { icon: "panel", text: "Painel Para organizar", key: "P", on: settings.panel && !ui.trash, run: flipPanel },
+    { icon: "trash", text: "Lixeira", key: "X", run: () => ui.showTrash(true) },
     { icon: "back", text: "Barra de ferramentas", on: settings.toolbar, run: () => flip("toolbar") },
     { icon: "window", text: "Barra de título", on: settings.titlebar, run: () => flip("titlebar") },
     null,
@@ -738,8 +764,8 @@ function render() {
   document.body.classList.toggle("no-titlebar", !settings.titlebar);
   const free = onBoard();
   document.body.classList.toggle("free", free);
-  if (resized) store.live(store.tidy);
-  resized = false;
+  if (resized || (opened && !store.doc.auto && store.doc.groups.length)) store.live(store.tidy);
+  resized = opened = false;
   ui.hints = new Map(inboxOf(ui).slice(0, 40).flatMap((o) => { const g = suggest(store.doc, o); return g ? [[o.id, g] as const] : []; }));
   renderName();
   autoButton.setAttribute("aria-pressed", String(!!store.doc.auto));
@@ -764,14 +790,14 @@ function render() {
   // O editor de texto fica no quadro; na coluna do celular, por cima dela.
   const home = free ? board.root : stage;
   if (editor.root.parentElement !== home) home.append(editor.root);
-  const more = editor.open ? null : details(ui);
-  const old = side.querySelector(".panel-body"), showing = more ? ui.selected!.id : "lista";
+  const more = ui.trash ? trashPanel(ui) : editor.open ? null : details(ui);
+  const old = side.querySelector(".panel-body"), showing = ui.trash ? "lixeira" : more ? ui.selected!.id : "lista";
   if (old) panelScroll.set(panelShows, old.scrollTop);
   if (panelShows !== "lista" && panelShows !== showing) panelScroll.delete(panelShows);
   panelShows = showing;
-  const sheet = ui.compact && !!more && !ui.free;
+  const sheet = ui.compact && !!more && (ui.trash || !ui.free);
   scrim.hidden = !sheet;
-  side.hidden = ui.compact ? !sheet : !settings.panel;
+  side.hidden = ui.compact ? !sheet : !settings.panel && !ui.trash;
   side.replaceChildren(...(more ? [more] : ui.compact ? [] : inbox(ui)));
   const body = side.querySelector(".panel-body");
   if (body) body.scrollTop = panelScroll.get(showing) ?? 0;
@@ -792,6 +818,8 @@ function closeTop(): (() => void) | null {
   if (receive.open) return receive.close;
   if (menu.open) return () => menu.close();
   if (editor.open) return () => editor.close();
+  // Pelo estado, e não pela tela: ao vir do menu, a folha só aparece no próximo desenho.
+  if (ui.trash) return () => ui.showTrash(false);
   return scrim.hidden ? null : () => ui.deselect();
 }
 /** Mantém uma entrada no histórico enquanto algo está aberto. O foco e o desenho cuidam da própria entrada. */
@@ -838,6 +866,8 @@ window.addEventListener("keydown", (e) => {
   if (mod && key === "a" && onBoard()) return stop(() => ui.pick([...store.doc.groups, ...store.doc.items].map((n) => n.id)));
   if (mod && key === "g" && ui.picked.size) return stop(ui.groupPicked);
   if (mod || e.altKey) return;
+  if (key === "x") return ui.showTrash(!ui.trash);
+  if (key === "escape" && ui.trash && ui.tool === "select" && !ui.selected && !ui.picked.size) return ui.showTrash(false);
   if (key === "escape") return ui.tool !== "select" ? ui.setTool("select") : ui.deselect();
   if ((key === "delete" || key === "backspace") && ui.picked.size) return ui.removePicked();
   if ((key === "delete" || key === "backspace") && ui.selected) return ui.remove(ui.selected.kind, ui.selected.id);
@@ -847,7 +877,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "Digit1" && e.shiftKey) return stop(board.fit);
   if (key === "?") return stop(shortcuts);
-  if (key === "p") return flip("panel");
+  if (key === "p") return flipPanel();
   if (key === "o") return ui.toggleAuto();
   if (key === "l") return togglePreviews();
   if (key === "n") return stop(e.shiftKey ? fromPrint : ui.addNote);
@@ -915,7 +945,7 @@ setupTitlebar(async () => { editor.close(); (document.activeElement as HTMLEleme
 await Promise.all([store.load(), loadMeaning("/sentidos.bin")]);
 if (store.problem) say(store.problem);
 render();
-void document.fonts.ready.then(refresh);
+void document.fonts.ready.then(() => { opened = true; refresh(); });
 window.__shareImage = (type, chunk, last) => {
   arriving.push(fromBase64(chunk));
   if (last) { arrived.push(new File(arriving as BlobPart[], "compartilhado", { type })); arriving = []; }
