@@ -33,6 +33,7 @@ Roda no **Windows**, no **Linux** e no **Android**. Sem conta, sem servidor: os 
   tudo num grupo novo (Ctrl+G).
 - **Lixeira.** O que você apaga vai para a lixeira do quadro (tecla X), e um grupo leva tudo que está nele. De lá dá para
   restaurar ou apagar de vez. Ela não vai na cópia em arquivo.
+- **Girar.** Cartões e grupos giram pela alça, pelo botão da barra ou com R (Shift+R volta). Um grupo gira com tudo dentro.
 - **Grupos dentro de grupos.** Solte um grupo em cima de outro e ele se encaixa nas colunas. Minimize o que não está
   usando: só o nome fica à vista.
 - **Organiza sozinho, se você quiser.** O botão *Organizar* separa tudo em poucas categorias largas (Arte, Música,

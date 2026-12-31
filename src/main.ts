@@ -15,6 +15,7 @@ import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
 import { ALL_MAX, details, inbox, inboxOf } from "./panel";
 import { trashPanel } from "./trash";
 import { Popup, shortcuts, type Entry } from "./popup";
+import { turn } from "./pose";
 import { loadMeaning } from "./meaning";
 import { download, getPreview, videoAbout, videoInfo } from "./preview";
 import { hasText, Receive, readable, screenshot } from "./receive";
@@ -97,7 +98,7 @@ const ui: Ui = {
   },
   editText(item, at) {
     const o = item?.type === "text" ? item : null;
-    const world = at ?? (o ? { x: o.x, y: o.y } : spotFor(CARD_W, 90)), s = board.toScreen(world);
+    const world = at ?? (o ? { x: o.x, y: o.y } : spotFor(CARD_W, 90)), s = board.toScreen(o ? board.poseOf(o) : world);
     editor.show(o, world, { x: Math.max(80, Math.min(s.x, board.room - 490)), y: Math.max(86, Math.min(s.y, stage.clientHeight - 290)) });
     refresh();
   },
@@ -152,6 +153,17 @@ const ui: Ui = {
     const n = id ? 1 : store.doc.trash?.length ?? 0;
     store.change((d) => { d.trash = id ? d.trash?.filter((t) => t.id !== id) : []; });
     if (n) say(id ? "Apagado de vez." : "Lixeira vazia.", "Desfazer", store.undo);
+  },
+  turn(by) {
+    const ids = new Set(ui.picked.size ? ui.picked : ui.selected ? [ui.selected.id] : []);
+    store.change((d) => { for (const n of [...d.groups, ...d.items]) if (ids.has(n.id)) turn(n, by === undefined ? 0 : (n.rot ?? 0) + by); });
+  },
+  turnMenu(at) {
+    popup.show(at, ui.compact, () => [
+      { title: "Girar" },
+      { choices: [["−15°", -15], ["+15°", 15], ["−90°", -90], ["+90°", 90]].map(([label, by]) => ({ label: String(label), on: false, run: () => ui.turn(Number(by)) })) },
+      { icon: "check", text: "Endireitar", run: () => ui.turn() },
+    ]);
   },
   copy: (item) => void copyItem(item),
   stack(item, front) {
@@ -659,6 +671,7 @@ function itemMenu(o: Item): Entry[] {
     ...(o.type === "image" ? [{ icon: "crop", text: "Recortar", run: () => ui.cropImage(o.id) } as const] : []),
     ...(o.type === "image" && o.animated ? [{ icon: o.paused ? "play" : "pause", text: o.paused ? "Tocar GIF" : "Pausar GIF", run: () => ui.toggleGif(o.id) } as const] : []),
     { icon: "copy", text: "Copiar", key: "Ctrl+C", run: () => ui.copy(o) },
+    ...(onBoard() && o.placed ? [{ icon: "turn", text: "Girar", key: "R", run: () => { ui.select("item", o.id); ui.turn(15); } } as const] : []),
     ...(ui.compact ? [{ icon: "group", text: "Mudar de grupo", run: () => ui.select("item", o.id) } as const]
       : [{ icon: "front", text: "Trazer para frente", key: "Ctrl+Shift+↑", run: () => ui.stack(o, true) } as const, { icon: "behind", text: "Enviar para trás", key: "Ctrl+Shift+↓", run: () => ui.stack(o, false) } as const]),
     null,
@@ -884,6 +897,7 @@ window.addEventListener("keydown", (e) => {
   if (key === "g") return e.shiftKey ? nextGrid() : flip("snap");
   if (key === "q") { const t = item?.type === "text" ? item.wrap : settings.wrap; return setText({ wrap: !t }); }
   if (!onBoard()) return;
+  if (key === "r" && (ui.selected || ui.picked.size)) return stop(() => ui.turn(e.shiftKey ? -15 : 15));
   if (ui.tool === "draw") {
     if ("123".includes(key)) { setting({ brush: BRUSHES[Number(key) - 1][0] }); return renderOptions(); }
     if (key === "[" || key === "]") { setting({ size: Math.min(48, Math.max(1, settings.size + (key === "]" ? 1 : -1))) }); return renderOptions(); }
@@ -920,7 +934,7 @@ window.addEventListener("drop", (e) => {
   document.body.classList.remove("dropping");
   const data = e.dataTransfer;
   if (!data || watch.open) return;
-  const target = e.target instanceof Element ? e.target : null, p = board.worldAt(e);
+  const target = e.target instanceof Element ? e.target : null, p = board.modelAt(board.worldAt(e));
   const at = onBoard() && target?.closest(".board") ? { x: Math.round(p.x - CARD_W / 2), y: Math.round(p.y - 60) } : undefined;
   const prints = [...data.files].filter((f) => readable(f) && (receive.open || screenshot(f)));
   if (prints.length && prints.length === data.files.length) return bring("", prints);

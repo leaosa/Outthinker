@@ -53,6 +53,9 @@ export interface Ui {
   restore(id: string): void;
   /** Apaga de vez um da lixeira, ou todos. */
   purge(id?: string): void;
+  /** Gira o que está selecionado. Sem ângulo, endireita. */
+  turn(by?: number): void;
+  turnMenu(at: Point): void;
   copy(item: Item): void;
   /** Muda a ordem de empilhar. */
   stack(item: Item, front: boolean): void;

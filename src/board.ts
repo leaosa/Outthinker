@@ -4,7 +4,8 @@ import { button, el, iconButton } from "./dom";
 import { still } from "./fly";
 import { icon } from "./icons";
 import { inkNode, inkPath, svg } from "./ink";
-import { byGroup, CARD_W, contentsOf, count, foldedOver, freeSpot, groupAt, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing } from "./model";
+import { byGroup, CARD_W, contentsOf, count, foldedOver, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing } from "./model";
+import { around, cover, groupUnder, isTurned, pose, turn, within, type Pose } from "./pose";
 import { hasText } from "./receive";
 import { setting, settings } from "./settings";
 import { byReading, landing, tidyInside, units } from "./tidy";
@@ -170,10 +171,18 @@ export class Board {
     return { x: o.x, y: o.y, w: node?.offsetWidth || o.w, h: this.ui.height(o, o.w) };
   }
 
+  private flat(n: Thing): Box & { rot?: number } { return { ...(isGroup(n) ? { x: n.x, y: n.y, w: n.w, h: n.h } : this.boxOf(n)), rot: n.rot }; }
+  /** Onde algo aparece, com o giro dele e dos grupos em volta. */
+  poseOf(n: Thing, doc = this.ui.store.doc, chain?: Thing[]): Pose { return pose(this.flat(n), (chain as Group[]) ?? (isTurned(doc) ? around(doc, n) : [])); }
+  /** Um ponto da tela nas contas de quem está ali: dentro de um grupo girado, elas são as dele reto. */
+  modelAt(p: Point): Point { const { doc } = this.ui.store; return within(doc, groupUnder(doc, p), p); }
+  private seat(node: HTMLElement | undefined, p: Pose) {
+    if (node) Object.assign(node.style, { left: `${p.x}px`, top: `${p.y}px`, rotate: p.rot ? `${p.rot}deg` : "" });
+  }
   /** Mostra o quadro inteiro. */
   fit = () => {
     const { doc } = this.ui.store;
-    const all: Box[] = [...doc.groups.filter((g) => !g.in), ...doc.items.filter((o) => o.placed && !o.in).map((o) => this.boxOf(o))];
+    const all: Box[] = [...doc.groups, ...doc.items.filter((o) => o.placed)].filter((n) => !n.in).map((n) => cover(this.poseOf(n)));
     if (!all.length) return;
     const x = Math.min(...all.map((b) => b.x)), y = Math.min(...all.map((b) => b.y));
     const w = Math.max(...all.map((b) => b.x + b.w)) - x, h = Math.max(...all.map((b) => b.y + b.h)) - y;
@@ -185,7 +194,7 @@ export class Board {
 
   /** Leva a vista até um item que está fora dela. */
   reveal(o: Thing) {
-    const b = foldedOver(this.ui.store.doc, o) ?? (isGroup(o) ? o : this.boxOf(o)), a = this.toScreen(b), z = this.toScreen({ x: b.x + b.w, y: b.y + b.h });
+    const b = cover(this.poseOf(foldedOver(this.ui.store.doc, o) ?? o)), a = this.toScreen(b), z = this.toScreen({ x: b.x + b.w, y: b.y + b.h });
     if (z.x > 80 && z.y > 90 && a.x < this.room - 40 && a.y < this.root.clientHeight - 40) return;
     this.ui.store.live(({ view }) => { view.x += this.room / 2 - (a.x + z.x) / 2; view.y += this.root.clientHeight / 2 - (a.y + z.y) / 2; });
     this.applyView(true);
@@ -231,7 +240,8 @@ export class Board {
       const hinted = [...ui.hints].filter(([, to]) => to.id === g.id).map(([i]) => itemById(ui, i)!).filter(Boolean);
       const slot = hinted.length && g.folded === undefined ? this.slotOf(g, [...members.get(g.id)!.filter((o) => o.type !== "stroke").map((o) => this.boxOf(o)), ...tree.get(g.id)!]) : null;
       put(g.id, JSON.stringify([g.name, g.color, all.length, found, g.folded !== undefined, hinted.map(titleOf), slot]), () => this.group(g, found ? `${found} de ${count(all.length)}` : count(all.length), hinted, slot), (node) => {
-        Object.assign(node.style, { left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px`, height: `${g.h}px` });
+        this.seat(node, this.poseOf(g));
+        Object.assign(node.style, { width: `${g.w}px`, height: `${g.h}px` });
         node.classList.toggle("inner", !tree.get("")!.includes(g));
         node.classList.toggle("picked", ui.picked.has(g.id));
       });
@@ -240,7 +250,8 @@ export class Board {
       if (!o.placed || o.in) continue;
       put(o.id, signature(ui, o), () => this.wrap("item", o.id, "item", card(ui, o)), (node) => {
         const w = o.type === "text" && !o.wrap ? "max-content" : `${o.w}px`;
-        Object.assign(node.style, { left: `${o.x}px`, top: `${o.y}px`, width: w, rotate: o.rot ? `${o.rot}deg` : "" });
+        node.style.width = w;
+        this.seat(node, this.poseOf(o));
         node.classList.toggle("picked", ui.picked.has(o.id));
         node.classList.toggle("dim", !!ui.query && !matches(ui.query, wordsOf(o)));
       });
@@ -342,6 +353,7 @@ export class Board {
         iconButton("behind", "Enviar para trás (Ctrl+Shift+↓)", () => ui.stack(o, false)), iconButton("trash", "Apagar (Delete)", () => ui.remove("item", o.id), "danger"));
     }
     if (ui.picked.size > 1) this.bar.append(el("span", "tally", `${ui.picked.size} selecionados`), iconButton("group", "Juntar num grupo (Ctrl+G)", ui.groupPicked), iconButton("trash", "Apagar (Delete)", ui.removePicked, "danger"));
+    if (this.bar.childElementCount && (g || o)) this.bar.insertBefore(iconButton("turn", "Girar (R)", (e) => { const r = (e.currentTarget as Element).getBoundingClientRect(); ui.turnMenu({ x: r.left, y: r.bottom + 8 }); }), this.bar.lastChild);
     this.bar.hidden = !this.bar.childElementCount;
     this.frame.dataset.kind = g ? "group" : o?.type === "stroke" ? "stroke" : "item";
     // Dentro de um grupo, o lugar e a largura do cartão são do grupo.
@@ -352,15 +364,16 @@ export class Board {
   private selectedBox(): (Box & { rot: number }) | null {
     const { selected: s, store, picked } = this.ui;
     if (picked.size > 1) {
-      const all = [...store.doc.groups, ...store.doc.items].filter((n) => picked.has(n.id)).map((n) => (isGroup(n) ? n : this.boxOf(n)));
+      const all = [...store.doc.groups, ...store.doc.items].filter((n) => picked.has(n.id)).map((n) => cover(this.poseOf(n)));
       if (!all.length) return null;
       const x = Math.min(...all.map((b) => b.x)), y = Math.min(...all.map((b) => b.y));
       return { x, y, w: Math.max(...all.map((b) => b.x + b.w)) - x, h: Math.max(...all.map((b) => b.y + b.h)) - y, rot: 0 };
     }
     if (!s) return null;
-    if (s.kind === "group") { const g = store.doc.groups.find((o) => o.id === s.id); return g ? { x: g.x, y: g.y, w: g.w, h: g.h, rot: 0 } : null; }
+    if (s.kind === "group") { const g = store.doc.groups.find((o) => o.id === s.id); return g ? this.poseOf(g) : null; }
     const o = itemById(this.ui, s.id), node = this.shown.get(s.id)?.node;
-    return o?.placed ? { x: o.x, y: o.y, w: node?.offsetWidth || o.w, h: node?.offsetHeight || this.ui.height(o, o.w), rot: o.rot ?? 0 } : null;
+    if (!o?.placed) return null;
+    return pose({ x: o.x, y: o.y, w: node?.offsetWidth || o.w, h: node?.offsetHeight || this.ui.height(o, o.w), rot: o.rot }, isTurned(store.doc) ? around(store.doc, o) : []);
   }
 
   /**
@@ -392,7 +405,7 @@ export class Board {
     const c = this.toScreen({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
     const mine = { w: this.bar.offsetWidth, h: this.bar.offsetHeight }, over = c.y - h / 2 - mine.h - (this.frame.dataset.kind === "group" && scale < FAR ? 28 : 14); // de longe, o nome do grupo passa da borda
     const low = this.root.clientHeight - mine.h - (this.ui.compact ? 74 : 64), min = 80;
-    const y = over >= min ? over : Math.min(low, Math.max(min, c.y + h / 2 + (this.frame.dataset.kind === "group" ? 14 : 44)));
+    const y = over >= min ? over : Math.min(low, Math.max(min, c.y + h / 2 + 44));
     this.bar.style.left = `${Math.round(Math.max(8, Math.min(this.room - mine.w - 8, c.x - mine.w / 2)))}px`;
     this.bar.style.top = `${Math.round(y)}px`;
   }
@@ -437,7 +450,7 @@ export class Board {
     const node = target.closest<HTMLElement>("[data-id]"), id = node?.dataset.id ?? "";
     if (ui.tool === "text") {
       const item = itemById(ui, id);
-      return item?.type === "text" ? this.dragging("item", id, () => ui.editText(item)) : { move() {}, end: (moved) => { if (!moved) ui.editText(null, at); } };
+      return item?.type === "text" ? this.dragging("item", id, () => ui.editText(item)) : { move() {}, end: (moved) => { if (!moved) ui.editText(null, this.modelAt(at)); } };
     }
     if ((e.ctrlKey || e.metaKey) && ui.tool === "select" && !target.closest("[data-href]")) return this.picking(at, node, !!target.closest("header"));
     // O fundo do grupo se comporta como quadro vazio; só o cabeçalho pega o grupo.
@@ -451,7 +464,7 @@ export class Board {
       move: (p) => { this.pan(p.x - last.x, p.y - last.y); last = p; },
       end: (moved) => {
         if (moved || !clears) return;
-        if (this.twice("")) this.newNote(clears);
+        if (this.twice("")) this.newNote(this.modelAt(clears));
         else this.ui.deselect();
       },
     };
@@ -475,11 +488,27 @@ export class Board {
     const items: Thing[] = [...new Set([own, ...picks.flatMap((n) => withInner.get(n.id)!)])], mine = new Set(items), held = new Set(items.map((o) => o.id));
     // Quem estava em qual grupo: soltar um grupo em cima de outro não pode misturar o que os dois têm.
     const homes = [...doc.groups, ...doc.items].filter((n) => isGroup(n) || (n.placed && n.type !== "stroke")).map((n) => [n, groupOf(doc, n)?.id] as const);
-    const from = items.map((o) => ({ x: o.x, y: o.y })), nodes = items.map((o) => this.shown.get(o.id)?.node);
+    const origin = items.map((o) => ({ x: o.x, y: o.y })), from = origin.map((p) => ({ ...p })), nodes = items.map((o) => this.shown.get(o.id)?.node);
     const box = kind === "group" ? { ...(own as Group) } : this.boxOf(own as Item);
     const lines = this.snapLines(new Set(items.map((o) => o.id)), kind === "group");
     let over: HTMLElement | undefined;
-    const lift = () => nodes.forEach((n) => n?.classList.add("dragging"));
+    /** Os grupos em volta de cada um, só até o que está na mão. */
+    const chains = items.map((o) => { const k = picks.find((n) => withInner.get(n.id)!.includes(o)); if (!isTurned(doc) || !k || k === o) return []; const up = around(doc, o); return up.slice(0, up.indexOf(k as Group) + 1); });
+    let up = false;
+    const lift = () => {
+      nodes.forEach((n) => n?.classList.add("dragging"));
+      if (up || !isTurned(doc)) return;
+      up = true;
+      // Ao sair de um grupo girado, o cartão continua onde aparece na tela.
+      const by = new Map(picks.map((n) => { const b = this.poseOf(n); return [n, { x: b.x - n.x, y: b.y - n.y }]; }));
+      items.forEach((o, i) => { const d = by.get(picks.find((n) => withInner.get(n.id)!.includes(o))!)!; from[i].x += d.x; from[i].y += d.y; });
+    };
+    /** O canto de algo que está na mão, nas contas do grupo onde vai cair. */
+    const into = (d: Doc, g: Group | null, n: Thing): Point => {
+      const b = this.flat(n), c = within(d, g, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
+      return { x: c.x - b.w / 2, y: c.y - b.h / 2 };
+    };
+    const under = (d: Doc, n: Item) => { const b = this.flat(n); return groupUnder(d, { x: b.x + b.w / 2, y: b.y + Math.min(50, b.h / 2) }); };
     const settle = () => { nodes.forEach((n) => n?.classList.remove("dragging")); over?.classList.remove("over"); this.guides.replaceChildren(); this.world.classList.remove("sorting"); };
     const pin = (d: Doc) => {
       const all = new Map<string, Thing>([...d.groups, ...d.items].map((n) => [n.id, n]));
@@ -510,22 +539,22 @@ export class Board {
     const aim = (d: Doc) => {
       const before: { g: Group; box: Box }[] = [];
       falls = pins.map((n, i) => {
-        const g = target ?? (isGroup(n) ? null : groupOf(d, { ...n, in: undefined }));
+        const g = target ?? (isGroup(n) ? null : under(d, n));
         if (!g || g.folded !== undefined) return { id: n.id, g, to: n, key: "" };
         const box = isGroup(n) ? n : this.boxOf(n);
         const above = before.filter((o) => o.g === g && o.box.x < box.x + box.w / 2 && o.box.x + o.box.w > box.x + box.w / 2).reduce((h, o) => h + o.box.h + 14, 0);
         before.push({ g, box: { x: box.x, y: box.y, w: box.w, h: box.h } });
-        const { key, x, y } = landing(doc, d, { ...n, y: n.y - above }, g, ui.height);
+        const { key, x, y } = ((q) => landing(doc, d, { ...n, x: q.x, y: q.y - above }, g, ui.height))(into(d, g, n));
         return { id: n.id, g, to: { x, y: y + i / 1000 }, key };
       });
     };
     /** Enquanto arrasta, os outros abrem espaço e o lugar da queda aparece tracejado. */
     const preview = (p: Point) => {
       rest ??= seen = lifted();
-      const under = groupAt(rest, p) ?? (isGroup(own) ? null : groupOf(rest, { ...own, in: undefined })), last = target && seen!.groups.find((g) => g.id === target!.id);
+      const below = groupUnder(rest, p) ?? (isGroup(own) ? null : under(rest, own)), last = target && seen!.groups.find((g) => g.id === target!.id);
       // O grupo cresceu para receber o cartão: continua valendo na parte nova.
-      const stay = last && last.folded === undefined && groupAt({ ...seen!, groups: [last] }, p) && !(under && under.id !== last.id && contentsOf(rest, last).includes(under));
-      target = stay ? rest.groups.find((g) => g.id === last.id)! : under;
+      const stay = last && last.folded === undefined && ((q) => q.x >= last.x && q.x <= last.x + last.w && q.y >= last.y && q.y <= last.y + last.h)(within(seen!, last, p)) && !(below && below.id !== last.id && contentsOf(rest, last).includes(below));
+      target = stay ? rest.groups.find((g) => g.id === last.id)! : below;
       aim(rest);
       const now = falls.map((f) => f.key).join(), inside = new Set(falls.filter((f) => f.key).map((f) => f.id));
       if (now !== key || !this.world.classList.contains("sorting")) {
@@ -544,7 +573,7 @@ export class Board {
         this.world.classList.add("sorting");
         this.showAt(seen, mine);
         const marks = [...seen.groups, ...seen.items].filter((o) => inside.has(o.id));
-        this.guides.replaceChildren(...marks.map((o) => this.landingMark(isGroup(o) ? o : { ...o, h: ui.height(o, o.w) })));
+        this.guides.replaceChildren(...marks.map((o) => this.landingMark(this.poseOf(o, seen!))));
       }
       return target;
     };
@@ -560,10 +589,10 @@ export class Board {
         items.forEach((o, i) => {
           o.x = Math.round(from[i].x + dx);
           o.y = Math.round(from[i].y + dy);
-          Object.assign(nodes[i]?.style ?? {}, { left: `${o.x}px`, top: `${o.y}px` });
         });
+        items.forEach((o, i) => this.seat(nodes[i], this.poseOf(o, doc, chains[i])));
         {
-          const g = !isGroup(own) && !pins.length ? groupOf(doc, own) : preview(this.toWorld(p)), node = g ? this.shown.get(g.id)?.node : undefined;
+          const g = !isGroup(own) && !pins.length ? under(doc, own) : preview(this.toWorld(p)), node = g ? this.shown.get(g.id)?.node : undefined;
           if (node !== over) { over?.classList.remove("over"); node?.classList.add("over"); over = node; }
         }
         this.placeBar();
@@ -572,9 +601,10 @@ export class Board {
         settle();
         if (moved) {
           pin(doc);
+          if (up) for (const n of picks) if (!isGroup(n) && n.type === "stroke") Object.assign(n, into(doc, under(doc, n), n));
           if (rest) {
-            const into = target?.folded !== undefined && doc.groups.find((g) => g.id === target!.id);
-            if (into) for (const n of pins) placeInGroup(doc, n, into);
+            const closed = target?.folded !== undefined && doc.groups.find((g) => g.id === target!.id);
+            if (closed) for (const n of pins) placeInGroup(doc, n, closed);
             else land(doc);
           }
           // O que foi movido fica por cima.
@@ -586,7 +616,7 @@ export class Board {
           return;
         }
         if (rest) { // um segundo dedo entrou no meio: tudo volta para onde estava
-          items.forEach((o, i) => Object.assign(o, from[i]));
+          items.forEach((o, i) => Object.assign(o, origin[i]));
           return ui.refresh();
         }
         if (tap) return tap();
@@ -601,13 +631,15 @@ export class Board {
     const mine = new Set([...skip].map((o) => o.id));
     for (const o of [...d.groups, ...d.items]) {
       const node = mine.has(o.id) ? undefined : this.shown.get(o.id)?.node;
-      if (node) Object.assign(node.style, { left: `${o.x}px`, top: `${o.y}px` }, isGroup(o) && { width: `${o.w}px`, height: `${o.h}px` });
+      if (!node) continue;
+      this.seat(node, this.poseOf(o, d));
+      if (isGroup(o)) Object.assign(node.style, { width: `${o.w}px`, height: `${o.h}px` });
     }
   }
 
-  private landingMark(b: Box) {
+  private landingMark(b: Pose) {
     const mark = el("div", "landing");
-    Object.assign(mark.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+    Object.assign(mark.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px`, rotate: `${b.rot}deg` });
     return mark;
   }
 
@@ -626,7 +658,8 @@ export class Board {
 
   private snapLines(skip: Set<string>, groups: boolean): Box[] {
     const { doc } = this.ui.store, a = this.toWorld({ x: 0, y: 0 }), b = this.toWorld({ x: this.root.clientWidth, y: this.root.clientHeight });
-    return [...(groups ? doc.groups.filter((g) => !g.in) : []), ...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke" && !o.rot)].filter((o) => !skip.has(o.id))
+    const turned = isTurned(doc), straight = (n: Thing) => !n.rot && (!turned || !around(doc, n).some((g) => g.rot));
+    return [...(groups ? doc.groups.filter((g) => !g.in) : []), ...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke")].filter((o) => !skip.has(o.id) && straight(o))
       .map((o) => ("color" in o && "h" in o ? (o as Group) : this.boxOf(o as Item))).filter((o) => o.x < b.x && o.x + o.w > a.x && o.y < b.y && o.y + o.h > a.y);
   }
 
@@ -654,7 +687,10 @@ export class Board {
   // ---- moldura ----
 
   private resizing(knob: string): Gesture {
-    const { ui } = this, { store } = ui, before = store.mark(), s = ui.selected!, box = this.selectedBox()!;
+    const { ui } = this, { store } = ui, before = store.mark(), s = ui.selected!, seen = this.selectedBox()!;
+    // As contas são no grupo de fora, reto; só o arrasto do dedo vem no ângulo da tela.
+    const own = [...store.doc.groups, ...store.doc.items].find((n) => n.id === s.id)!, box = { x: own.x, y: own.y, w: seen.w, h: seen.h, rot: own.rot ?? 0 };
+    const inner = isGroup(own) ? contentsOf(store.doc, own).map((n) => ({ n, x: n.x, y: n.y })) : [], outer = ((seen.rot - box.rot) * Math.PI) / 180;
     const node = this.shown.get(s.id)?.node, left = knob.includes("w"), top = knob.includes("n");
     const rad = (box.rot * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
     // O canto oposto fica parado, mesmo com o item girado.
@@ -662,17 +698,26 @@ export class Board {
     const fixed = corner(box.w, box.h, { x: box.x + box.w / 2, y: box.y + box.h / 2 });
     const sized = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined;
     const homes = sized ? [...store.doc.groups, ...store.doc.items].filter((n) => isGroup(n) || (n.placed && n.type !== "stroke")).map((n) => [n, groupOf(store.doc, n)?.id] as const) : [];
+    const turned = isTurned(store.doc), upTo = new Map(inner.map(({ n }) => { const up = around(store.doc, n); return [n, up.slice(0, up.indexOf(own as Group) + 1)] as const; }));
     // Com algo dentro, a altura é a do conteúdo: a borda só muda a largura.
     const fits = homes.some(([, id]) => id === s.id);
     return {
       move: (p) => {
-        const { scale } = store.doc.view, dx = (p.x - this.start.x) / scale, dy = (p.y - this.start.y) / scale;
+        const { scale } = store.doc.view, sx = (p.x - this.start.x) / scale, sy = (p.y - this.start.y) / scale;
+        const dx = sx * Math.cos(outer) + sy * Math.sin(outer), dy = -sx * Math.sin(outer) + sy * Math.cos(outer);
         const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos;
         const g = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined, o = itemById(ui, s.id);
         if (g) {
           const w = Math.round(Math.max(200, box.w + (left ? -lx : lx))), h = fits ? box.h : Math.round(Math.max(110, box.h + (top ? -ly : ly)));
           Object.assign(g, { w, h, x: Math.round(left ? box.x + box.w - w : box.x), y: Math.round(top ? box.y + box.h - h : box.y) });
-          Object.assign(node?.style ?? {}, { left: `${g.x}px`, top: `${g.y}px`, width: `${w}px`, height: `${h}px` });
+          if (g.rot) {
+            const c = corner(w, h, { x: 0, y: 0 }), by = { x: fixed.x - c.x - w / 2 - g.x, y: fixed.y - c.y - h / 2 - g.y };
+            g.x += by.x; g.y += by.y;
+            for (const k of inner) { k.n.x = k.x + by.x; k.n.y = k.y + by.y; }
+          }
+          Object.assign(node?.style ?? {}, { width: `${w}px`, height: `${h}px` });
+          this.seat(node, pose(g, turned ? around(store.doc, g) : []));
+          if (turned) for (const { n } of inner) this.seat(this.shown.get(n.id)?.node, pose(this.flat(n), [...upTo.get(n)!, ...around(store.doc, g)]));
         } else if (o) {
           if (o.type === "text" && !o.wrap) o.wrap = true; // puxar a borda volta a quebrar linhas
           o.w = Math.round(Math.min(1600, Math.max(o.type === "stroke" ? 16 : 110, box.w + (left ? -lx : lx))));
@@ -681,7 +726,7 @@ export class Board {
           const h = node?.offsetHeight ?? ui.height(o, o.w), now = corner(o.w, h, { x: 0, y: 0 });
           o.x = Math.round(fixed.x - now.x - o.w / 2);
           o.y = Math.round(fixed.y - now.y - h / 2);
-          Object.assign(node?.style ?? {}, { left: `${o.x}px`, top: `${o.y}px` });
+          this.seat(node, this.poseOf(o));
         }
         this.placeBar();
       },
@@ -696,17 +741,17 @@ export class Board {
   }
 
   private turning(): Gesture {
-    const { ui } = this, before = ui.store.mark(), box = this.selectedBox()!, o = itemById(ui, ui.selected!.id)!;
-    const c = this.toScreen({ x: box.x + box.w / 2, y: box.y + box.h / 2 }), node = this.shown.get(o.id)?.node;
+    const { ui } = this, before = ui.store.mark(), box = this.selectedBox()!, { doc } = ui.store, o = [...doc.groups, ...doc.items].find((n) => n.id === ui.selected!.id)!;
+    const outer = box.rot - (o.rot ?? 0), chains = new Map((isGroup(o) ? [o, ...contentsOf(doc, o)] : [o]).map((n) => [n, around(doc, n)]));
+    const c = this.toScreen({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
     return {
       move: (p, e) => {
         let deg = (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI - 90; // a alça fica embaixo
         const near = Math.round(deg / 45) * 45;
         if (e.shiftKey) deg = Math.round(deg / 15) * 15;
         else if (Math.abs(deg - near) < 4) deg = near;
-        o.rot = ((Math.round(deg) % 360) + 360) % 360;
-        if (!o.rot) delete o.rot;
-        if (node) node.style.rotate = `${o.rot ?? 0}deg`;
+        turn(o, deg - outer);
+        for (const [n, chain] of chains) this.seat(this.shown.get(n.id)?.node, this.poseOf(n, doc, chain));
         this.placeBar();
       },
       end: () => ui.store.commit(before),
@@ -729,7 +774,8 @@ export class Board {
         ghost.remove();
         // Um clique sem arrastar cria um grupo de tamanho padrão.
         const size = moved && box.w > 60 && box.h > 60 ? { w: Math.max(200, box.w), h: Math.max(110, box.h) } : { w: GROUP_W, h: 277 };
-        this.addGroup({ x: box.x, y: box.y, ...size });
+        const c = this.modelAt({ x: box.x + size.w / 2, y: box.y + size.h / 2 });
+        this.addGroup({ x: c.x - size.w / 2, y: c.y - size.h / 2, ...size });
       },
     };
   }
@@ -768,7 +814,7 @@ export class Board {
         // Um cartão entra quando a área encosta nele; um grupo, só inteiro.
         const seen = [...doc.groups, ...doc.items.filter((o) => o.placed)].filter((n) => this.shown.has(n.id));
         ui.pick([...had, ...seen.filter((n) => {
-          const b = isGroup(n) ? n : this.boxOf(n);
+          const b = cover(this.poseOf(n));
           return isGroup(n) ? b.x >= box.x && b.y >= box.y && b.x + b.w <= box.x + box.w && b.y + b.h <= box.y + box.h
             : b.x < box.x + box.w && b.x + b.w > box.x && b.y < box.y + box.h && b.y + b.h > box.y;
         }).map((n) => n.id)]);
@@ -804,7 +850,11 @@ export class Board {
       },
       end: (moved) => {
         layer.remove();
-        if (moved) ui.store.change((d) => d.items.push(newStroke([ink])));
+        if (!moved) return;
+        // Num grupo girado, o traço é guardado como o resto do grupo: nas contas dele reto.
+        const { doc } = ui.store, s = newStroke([ink]), g = groupUnder(doc, { x: s.x + s.w / 2, y: s.y + s.bh / 2 });
+        ink.points = ink.points.map(([x, y, p]) => { const q = within(doc, g, { x, y }); return [+q.x.toFixed(1), +q.y.toFixed(1), p]; });
+        ui.store.change((d) => d.items.push(newStroke([ink])));
       },
     };
   }

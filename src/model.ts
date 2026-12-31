@@ -4,6 +4,8 @@
  * Campos e tipos que esta versão não conhece são mantidos como vieram, e um arquivo de versão mais nova
  * nunca é sobrescrito. A ordem da lista de itens é a ordem de empilhar: o último fica por cima.
  */
+import { keepCorner } from "./pose";
+
 export const FORMAT = "outthinker";
 export const FORMAT_VERSION = 1;
 
@@ -57,6 +59,8 @@ export type Pin = Exclude<Item, Stroke>;
 export interface Group { id: string; name: string; color: string; x: number; y: number; w: number; h: number;
   /** Minimizado: só o cabeçalho aparece. Guarda a altura que ele volta a ter. */
   folded?: number;
+  /** Giro em graus, em volta do centro, com tudo que está dentro (ver pose.ts). */
+  rot?: number;
   /** Acabou de abrir: a altura a que volta quando o quadro for arrumado. */
   back?: number;
   in?: string;
@@ -319,6 +323,8 @@ export function toggleFold(doc: Doc, g: Group) {
     for (const [n, id] of strokes) n.in = id;
     g.folded = g.h;
     g.h = GROUP_HEAD;
+    const by = keepCorner(g, g.folded);
+    for (const n of [g, ...inner]) { n.x += by.x; n.y += by.y; }
   } else {
     g.back = g.folded;
     delete g.folded;
@@ -329,10 +335,28 @@ export function toggleFold(doc: Doc, g: Group) {
 
 export const count = (n: number) => `${n} ${n === 1 ? "item" : "itens"}`;
 
+/** A caixa reta em volta de uma caixa girada. */
+export function boxOver(b: Box, deg = 0): Box {
+  if (!deg) return { x: b.x, y: b.y, w: b.w, h: b.h };
+  const a = (deg * Math.PI) / 180, cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a)), w = b.w * cos + b.h * sin, h = b.w * sin + b.h * cos;
+  return { x: b.x + (b.w - w) / 2, y: b.y + (b.h - h) / 2, w, h };
+}
+/**
+ * O espaço que algo pede no quadro. Girado, cobre também ele reto, porque é pelo lugar que um cartão pertence a um
+ * grupo: assim nada solto fica dentro de um grupo por engano, e nada que está nele escapa.
+ */
+export function footOf(n: Node, h: number): Box {
+  const own = { x: n.x, y: n.y, w: n.w, h };
+  if (!n.rot) return own;
+  const b = boxOver(own, n.rot);
+  const w = Math.max(b.w, n.w), tall = Math.max(b.h, h);
+  return { x: n.x + (n.w - w) / 2, y: n.y + (h - tall) / 2, w, h: tall };
+}
+
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
 type HeightOf = (o: Item, w: number) => number;
 function boxes(doc: Doc, height: HeightOf): Box[] {
-  return [...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke").map((o) => ({ x: o.x, y: o.y, w: o.w, h: height(o, o.w) })), ...doc.groups.filter((g) => !g.in)];
+  return [...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke").map((o) => footOf(o, height(o, o.w))), ...doc.groups.filter((g) => !g.in).map((g) => footOf(g, g.h))];
 }
 export const isFree = (doc: Doc, box: Box, height: HeightOf = heightOf) => !boxes(doc, height).some((t) => overlaps(box, t));
 
@@ -352,7 +376,7 @@ export function freeSpot(doc: Doc, w: number, h: number, from: Point, height: He
 export function placeInGroup(doc: Doc, n: Node, g: Group) {
   const others = [...doc.items, ...doc.groups].filter((o) => o !== n && groupOf(doc, o) === g);
   Object.assign(n, { in: g.id, flow: true, x: g.x + 17, y: Math.max(g.y + GROUP_HEAD, ...others.map((o) => o.y)) + 1 });
-  if (!isGroup(n)) { n.placed = true; delete n.rot; }
+  if (!isGroup(n)) n.placed = true;
 }
 
 /** Dia local, como "2026-12-22". */

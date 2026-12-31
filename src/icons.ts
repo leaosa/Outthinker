@@ -51,6 +51,7 @@ export const ICONS = {
   newBoard: svg('<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M12 11v6M9 14h6"/>'),
   open: svg('<path d="M3 7V5h6l2 2h8v3"/><path d="M3 7v12h15l3-9H7l-4 9"/>'),
   saveAs: svg('<path d="M5 3h11l3 3v5"/><path d="M8 3v5h7V3M11 21H5V3"/><path d="M14 21l1-3 5-5 2 2-5 5z"/>'),
+  turn: svg('<rect x="4" y="11" width="10" height="9" rx="2"/><path d="M10 5h5a5 5 0 015 5v3"/><path d="M17 10.500l3 3 2.500-3M12.500 2.500L10 5l2.500 2.500"/>'),
   reload: svg('<path d="M20 12a8 8 0 11-2.300-5.700"/><path d="M20 4v5h-5"/>'),
   window: svg('<rect x="3.500" y="4.500" width="17" height="15" rx="2.500"/><path d="M3.500 9h17M6.500 6.800h.01M9 6.800h.01"/>'),
   flag: svg('<path d="M6 21V4h12l-3 4.500 3 4.500H6"/>'),

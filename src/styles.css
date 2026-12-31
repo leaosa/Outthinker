@@ -204,7 +204,7 @@ img.loading { opacity: 0; }
 .knob.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
 .knob.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .knob.turn { left: calc(50% - 7px); bottom: -7px; translate: 0 calc(24px * var(--k)); width: 14px; height: 14px; border-radius: 50%; cursor: grab; }
-.frame[data-kind="group"] .turn, .frame.fixed .turn, .frame.fixed .knob, .board.auto .turn, .board.auto .frame:not([data-kind="stroke"]) .knob { display: none; }
+.frame.fixed .knob:not(.turn), .board.auto .frame:not([data-kind="stroke"]) .knob:not(.turn) { display: none; }
 @media (pointer: coarse) { .knob::after { inset: -16px; } }
 .guides { position: absolute; z-index: 8; pointer-events: none; }
 /* Arrastando num grupo: os outros deslizam para abrir espaço. */
