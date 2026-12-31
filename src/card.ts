@@ -142,7 +142,7 @@ export function card(ui: Ui, o: Item): HTMLElement {
 }
 
 export function textBody(o: Text, toggle?: (i: number) => void): HTMLElement {
-  const body = markdown(o.md, toggle);
+  const body = markdown(o.md, toggle, o.tints);
   Object.assign(body.style, { fontFamily: FONTS[o.font] ?? FONTS.hand, fontSize: `${o.size}px`, color: o.color });
   if (!o.wrap) body.classList.add("nowrap");
   return body;

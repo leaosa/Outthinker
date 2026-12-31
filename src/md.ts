@@ -1,20 +1,44 @@
 /** Markdown simples na tela: títulos, negrito, listas, tarefas, citações e código. Texto entra sempre como texto, nunca como HTML. */
 import { Lexer, type Token, type Tokens } from "marked";
 import { el } from "./dom";
+import { pieces, type Tint } from "./tint";
 
 /** Tira os códigos (&amp; etc.) que o leitor de Markdown deixa. */
 const decode = (s: string) => new DOMParser().parseFromString(s, "text/html").documentElement.textContent ?? s;
 const plain = (s: string) => (/&[#\w]+;/.test(s) ? decode(s) : s);
 
-/** `toggle` recebe o número da tarefa clicada (0 é a primeira). */
-export function markdown(md: string, toggle?: (index: number) => void): HTMLElement {
-  let tasks = 0;
-  const inline = (tokens: Token[] = []): Node[] => tokens.flatMap((t): Node[] => {
+/** `toggle` recebe o número da tarefa clicada (0 é a primeira). `tints` são os trechos com cor própria, em posições de `md`. */
+export function markdown(md: string, toggle?: (index: number) => void, tints: Tint[] = []): HTMLElement {
+  let tasks = 0, at = 0;
+  const source = md.replace(/\r\n/g, "\n");
+  /** Anda pelo texto original junto com o desenho, para saber de onde veio cada letra. */
+  const within = <T>(raw: string, draw: () => T): T => {
+    const from = tints.length ? source.indexOf(raw, at) : -1;
+    if (from >= 0) at = from;
+    const out = draw();
+    if (from >= 0) at = from + raw.length;
+    return out;
+  };
+  /** Letras do texto original, cada trecho na sua cor. */
+  const letters = (raw: string, shown = plain(raw)): Node[] => {
+    const from = tints.length ? source.indexOf(raw, at) : -1;
+    if (from < 0) return [document.createTextNode(shown)];
+    at = from + raw.length;
+    const cut = pieces(tints, from, at);
+    return cut.map((p) => {
+      const text = cut.length === 1 ? shown : plain(source.slice(p.from, p.to));
+      if (!p.color) return document.createTextNode(text);
+      const span = el("span", "", text);
+      span.style.color = p.color;
+      return span;
+    });
+  };
+  const inline = (tokens: Token[] = []): Node[] => tokens.flatMap((t) => within(t.raw, (): Node[] => {
     switch (t.type) {
       case "strong": return [el("strong", "", ...inline(t.tokens))];
       case "em": return [el("em", "", ...inline(t.tokens))];
       case "del": return [el("s", "", ...inline(t.tokens))];
-      case "codespan": return [el("code", "", plain(t.text))];
+      case "codespan": return [el("code", "", ...letters(t.text))];
       case "br": return [el("br")];
       case "link": {
         if (!/^https?:/i.test(t.href)) return inline(t.tokens);
@@ -24,23 +48,25 @@ export function markdown(md: string, toggle?: (index: number) => void): HTMLElem
         return [a];
       }
       case "checkbox": return [];
-      case "text": case "escape": return "tokens" in t && t.tokens ? inline(t.tokens) : [document.createTextNode(plain((t as Tokens.Text).text))];
-      default: return [document.createTextNode(plain(t.raw))];
+      case "text": case "escape": return "tokens" in t && t.tokens ? inline(t.tokens) : letters(t.raw, plain((t as Tokens.Text).text));
+      default: return letters(t.raw);
     }
-  });
-  const block = (tokens: Token[]): Node[] => tokens.flatMap((t): Node[] => {
+  }));
+  const block = (tokens: Token[]): Node[] => tokens.flatMap((t) => within(t.raw, (): Node[] => {
     switch (t.type) {
       case "space": case "checkbox": return [];
       case "heading": return [el((["h3", "h4", "h5"] as const)[Math.min(2, t.depth - 1)], "", ...inline(t.tokens))];
       case "paragraph": return [el("p", "", ...inline(t.tokens))];
       case "text": return [el("span", "", ...inline(t.tokens ?? [t]))];
       case "blockquote": return [el("blockquote", "", ...block(t.tokens ?? []))];
-      case "code": return [el("pre", "", (t as Tokens.Code).text)];
+      case "code": return [el("pre", "", ...letters((t as Tokens.Code).text, (t as Tokens.Code).text))];
       case "hr": return [el("hr")];
       case "list": {
         const l = t as Tokens.List, node = el(l.ordered ? "ol" : "ul");
         if (l.ordered && typeof l.start === "number") (node as HTMLOListElement).start = l.start;
-        node.append(...l.items.map((item) => {
+        node.append(...l.items.map((item) => within(item.raw, () => {
+          // O número ou o traço da lista não é texto.
+          at += /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])[ \t]+/.exec(source.slice(at, at + 200))?.[0].length ?? 0;
           const li = el("li", item.task ? "task" : "");
           if (item.task) {
             const i = tasks++, box = el("input");
@@ -55,13 +81,13 @@ export function markdown(md: string, toggle?: (index: number) => void): HTMLElem
           const body = el("div", "", ...block(item.tokens));
           li.append(body);
           return li;
-        }));
+        })));
         return [node];
       }
-      default: return [el("p", "", plain(t.raw))];
+      default: return [el("p", "", ...letters(t.raw))];
     }
-  });
-  return el("div", "md", ...block(new Lexer({ gfm: true, breaks: true }).lex(md.replace(/\r\n/g, "\n"))));
+  }));
+  return el("div", "md", ...block(new Lexer({ gfm: true, breaks: true }).lex(source)));
 }
 
 /** Marca ou desmarca a tarefa de número `index` no texto. */

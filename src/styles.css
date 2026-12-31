@@ -286,6 +286,9 @@ img.loading { opacity: 0; }
 .option:hover { background: rgb(0 0 0 / 5%); color: inherit; }
 .option.on { background: rgb(105 101 219 / 15%); color: #4b47b5; }
 .option .icon svg { width: 16px; height: 16px; }
+/* Flutua em cima das cores, para a barra não crescer nem as cores mudarem de lugar. */
+.option-group:has(.option-note) { position: relative; }
+.option-note { position: absolute; left: 8px; bottom: calc(100% + 14px); padding: 4px 10px; border-radius: 99px; background: var(--strong); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 3px 10px rgb(0 0 0 / 16%); animation: pop 0.18s var(--ease); }
 .size input { width: 84px; accent-color: var(--accent); }
 .size output { width: 38px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .own-color { width: 26px; height: 24px; margin-left: 5px; padding: 0; border: 0; background: none; cursor: pointer; }
@@ -541,6 +544,11 @@ kbd { font: inherit; font-size: 11.5px; color: var(--soft); }
 .compact:not(.free) .toolbar .tool-button { width: 50px; }
 .compact .toolbar .plus { width: 56px !important; }
 .compact .options, .compact .stage:has(.panel:not([hidden])) .options { left: 8px; right: 8px; bottom: 84px; max-width: none; overflow-x: auto; scrollbar-width: none; }
+/* Escrevendo, as opções ficam logo abaixo do editor, longe do teclado. */
+.compact .stage:has(.editor:not([hidden])) .options { top: 328px; bottom: auto; }
+/* No celular a barra rola: com um trecho selecionado, as cores vêm primeiro. */
+.compact .option-group:has(.option-note) { order: -1; padding-left: 6px; border-left: 0; }
+.compact .option-note { position: static; margin-right: 7px; box-shadow: none; }
 .compact .option { font-size: 12.5px !important; gap: 5px !important; }
 .compact .boards { background: rgb(20 18 30 / 38%); }
 .compact .boards-card { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; max-height: 88%; padding: 12px 10px 18px; border-radius: 22px 22px 0 0; animation: rise 0.26s var(--ease); }
@@ -577,7 +585,7 @@ kbd { font: inherit; font-size: 11.5px; color: var(--soft); }
 .compact .editor { left: 8px !important; right: 8px; top: 8px !important; width: auto; z-index: 14; }
 .compact .editor-bar { overflow-x: auto; scrollbar-width: none; }
 .compact .editor-bar button { min-width: 38px; min-height: 42px; }
-.compact .editor-bar .primary { position: sticky; right: 0; }
+.compact .editor-bar .primary { position: sticky; right: 0; flex: none; }
 .compact .editor-panes { grid-template-columns: 1fr; grid-template-rows: 150px 110px; height: auto; }
 .compact .editor textarea { border-right: 0; border-bottom: 1px solid rgb(0 0 0 / 7%); font-size: 16px; }
 .compact .status:not(.error) { display: none; }

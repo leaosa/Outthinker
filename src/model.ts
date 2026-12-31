@@ -4,6 +4,7 @@
  * Campos e tipos que esta versão não conhece são mantidos como vieram, e um arquivo de versão mais nova
  * nunca é sobrescrito. A ordem da lista de itens é a ordem de empilhar: o último fica por cima.
  */
+import type { Tint } from "./tint";
 import { keepCorner } from "./pose";
 
 export const FORMAT = "outthinker";
@@ -37,7 +38,9 @@ export interface Video extends Base { type: "video"; yt: string; title: string; 
   about?: string; genre?: string }
 export interface Page extends Base { type: "page"; url: string; title: string; desc: string; site: string; image?: string; why: string }
 export interface Note extends Base { type: "note"; text: string; color: string }
-export interface Text extends Base { type: "text"; md: string; font: Font; color: string; size: number; wrap: boolean }
+export interface Text extends Base { type: "text"; md: string; font: Font; color: string; size: number; wrap: boolean;
+  /** Trechos de `md` com cor própria (ver tint.ts). */
+  tints?: Tint[] }
 export interface Picture extends Base {
   type: "image";
   /** Arquivo em `media/`. */

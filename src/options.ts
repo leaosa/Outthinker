@@ -21,7 +21,7 @@ function colors(current: string, set: (color: string) => void): HTMLElement[] {
   });
   const own = el("input", "own-color");
   own.type = "color";
-  own.value = current;
+  own.value = current || "#1e1e1e";
   own.title = "Outra cor";
   own.setAttribute("aria-label", "Outra cor");
   own.addEventListener("change", () => set(own.value));
@@ -45,11 +45,12 @@ export function drawOptions(done: () => void): HTMLElement[] {
 
 export interface TextStyle { font: Font; color: string; wrap: boolean }
 
-export function textOptions(now: TextStyle, set: (patch: Partial<TextStyle>) => void): HTMLElement[] {
+/** `picked` é a cor do trecho selecionado no editor. Com ele, a cor muda só ali. */
+export function textOptions(now: TextStyle, set: (patch: Partial<TextStyle>) => void, picked?: string): HTMLElement[] {
   const fonts: [Font, IconName, string][] = [["hand", "hand", "Manuscrita"], ["normal", "normal", "Normal"], ["code", "code", "Código"]];
   return [
     el("div", "option-group", ...fonts.map(([f, i, t]) => tab(i, t, now.font === f, () => set({ font: f })))),
     el("div", "option-group", tab("wrap", "Quebra automática", now.wrap, () => set({ wrap: !now.wrap }))),
-    el("div", "option-group", ...colors(now.color, (color) => set({ color }))),
+    el("div", "option-group", picked !== undefined && el("span", "option-note", "Só o trecho"), ...colors(picked ?? now.color, (color) => set({ color }))),
   ];
 }

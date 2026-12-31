@@ -204,6 +204,7 @@ const board = new Board(ui);
 board.newNote = (at) => createNote(ui, { x: at.x - 20, y: at.y - 20 });
 const editor = new TextEditor(ui);
 board.root.append(editor.root);
+editor.onPick = () => renderOptions();
 let relay: string | null = null;
 const watch = new Watch(ui, (yt) => ui.open(watchUrl(yt)), () => relay);
 const popup = new Popup();
@@ -637,12 +638,13 @@ function renderTools() {
 function renderOptions() {
   const o = editor.item ?? (ui.selected?.kind === "item" ? itemById(ui, ui.selected.id) : undefined), text = o?.type === "text" ? o : null;
   const draw = ui.tool === "draw";
-  options.hidden = !onBoard() || (!draw && ui.tool !== "text" && !text);
+  options.hidden = (!onBoard() && !editor.open) || (!draw && ui.tool !== "text" && !text);
   if (options.hidden) return;
   options.setAttribute("aria-label", draw ? "Opções do desenho" : "Opções do texto");
-  options.replaceChildren(...(draw ? drawOptions(renderOptions) : textOptions(text ?? { font: settings.font, color: settings.textColor, wrap: settings.wrap }, setText)));
+  options.replaceChildren(...(draw ? drawOptions(renderOptions) : textOptions(text ?? { font: settings.font, color: settings.textColor, wrap: settings.wrap }, setText, editor.pickedColor)));
 }
 function setText(change: Partial<TextStyle>) {
+  if (change.color && editor.pickedColor !== undefined) { editor.tint(change.color); renderOptions(); return; }
   setting({ ...(change.font && { font: change.font }), ...(change.color && { textColor: change.color }), ...(change.wrap !== undefined && { wrap: change.wrap }) });
   const writing = editor.item, id = writing?.id ?? (ui.selected?.kind === "item" ? ui.selected.id : "");
   if (writing) { store.live(() => Object.assign(writing, change)); editor.refresh(); }

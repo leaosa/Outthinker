@@ -3,6 +3,7 @@ import { textBody } from "./card";
 import { button, el } from "./dom";
 import { newText, type Text } from "./model";
 import { settings } from "./settings";
+import { changed, paint, pieces, shift } from "./tint";
 import { itemById, type Point, type Ui } from "./ui";
 
 /** Põe marcas em volta da seleção, ou no começo de cada linha. */
@@ -24,6 +25,9 @@ export class TextEditor {
   private view = el("div", "editor-view");
   private id = "";
   private before = "";
+  private picked = "";
+  /** A seleção começou, acabou ou passou para um trecho de outra cor. */
+  onPick = () => {};
 
   constructor(private ui: Ui) {
     this.root.hidden = true;
@@ -44,6 +48,8 @@ export class TextEditor {
     bar.addEventListener("pointerdown", (e) => e.preventDefault());
     this.root.append(bar, el("div", "editor-panes", this.area, this.view));
     this.area.addEventListener("input", () => this.write());
+    document.addEventListener("selectionchange", () => this.pick());
+    this.area.addEventListener("select", () => this.pick());
     this.area.addEventListener("keydown", (e) => {
       if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); this.close(); return; }
       const f = (e.ctrlKey || e.metaKey) && FORMATS.find((o) => o.key === e.key.toLowerCase());
@@ -54,6 +60,33 @@ export class TextEditor {
 
   get open() { return !this.root.hidden; }
   get item(): Text | undefined { const o = itemById(this.ui, this.id); return this.open && o?.type === "text" ? o : undefined; }
+
+  /** A cor do trecho selecionado; vazia se ele tem várias. Sem seleção, `undefined`. */
+  get pickedColor(): string | undefined {
+    const o = this.item, { selectionStart: a, selectionEnd: b } = this.area;
+    if (!o || a === b) return undefined;
+    const found = new Set(pieces(o.tints ?? [], a, b).map((p) => p.color ?? o.color));
+    return found.size === 1 ? [...found][0] : "";
+  }
+
+  /** Muda a cor só do trecho selecionado. A cor do texto todo tira a cor própria dele. */
+  tint(color: string) {
+    const o = this.item, { selectionStart: a, selectionEnd: b } = this.area;
+    if (!o || a === b) return;
+    this.ui.store.live(() => this.keep(o, paint(o.tints ?? [], a, b, color === o.color ? undefined : color)));
+    this.area.focus();
+    this.area.setSelectionRange(a, b);
+    this.refresh();
+  }
+
+  private keep(o: Text, tints: Text["tints"]) { if (tints?.length) o.tints = tints; else delete o.tints; }
+
+  private pick() {
+    const now = String(this.pickedColor);
+    if (!this.open || now === this.picked) return;
+    this.picked = now;
+    this.onPick();
+  }
 
   /** `at` é o ponto do quadro onde nasce um texto novo; `where`, o lugar do editor na tela. */
   show(item: Text | null, at: Point, where: Point) {
@@ -77,7 +110,11 @@ export class TextEditor {
   private write() {
     const o = this.item;
     if (!o) return;
-    if (o.md !== this.area.value) this.ui.store.live(() => (o.md = this.area.value));
+    if (o.md !== this.area.value) this.ui.store.live(() => {
+      const { from, to, length } = changed(o.md, this.area.value);
+      this.keep(o, shift(o.tints ?? [], from, to, length));
+      o.md = this.area.value;
+    });
     this.refresh();
   }
 
@@ -92,25 +129,39 @@ export class TextEditor {
     this.ui.store.commit(this.before);
   }
 
-  private replace(from: number, to: number, text: string, sel: [number, number]) {
-    const { area } = this;
+  /** Cada troca é `[de, até, texto]`, da última para a primeira, para uma não mexer na posição da outra nem nas cores. */
+  private replace(edits: [number, number, string][], sel: [number, number]) {
+    const { area, item: o } = this;
+    if (!o) return;
     area.focus();
-    area.setRangeText(text, from, to, "end");
+    this.ui.store.live(() => {
+      for (const [from, to, text] of edits) {
+        area.setRangeText(text, from, to, "end");
+        this.keep(o, shift(o.tints ?? [], from, to, text.length));
+      }
+      o.md = area.value;
+    });
     area.setSelectionRange(...sel);
-    this.write();
+    this.refresh();
   }
 
   private format(f: (typeof FORMATS)[number]) {
     const { value, selectionStart: a, selectionEnd: b } = this.area;
     if (f.wrap) {
       const [open, shut] = f.wrap, mid = value.slice(a, b);
-      if (value.slice(a - open.length, a) === open && value.slice(b, b + shut.length) === shut) return this.replace(a - open.length, b + shut.length, mid, [a - open.length, b - open.length]);
-      return this.replace(a, b, open + mid + shut, [a + open.length, a + open.length + mid.length]);
+      if (value.slice(a - open.length, a) === open && value.slice(b, b + shut.length) === shut) return this.replace([[b, b + shut.length, ""], [a - open.length, a, ""]], [a - open.length, b - open.length]);
+      return this.replace([[b, b, shut], [a, a, open]], [a + open.length, a + open.length + mid.length]);
     }
     const from = value.lastIndexOf("\n", a - 1) + 1, end = value.indexOf("\n", b), to = end < 0 ? value.length : end;
     const mark = f.line!, rows = value.slice(from, to).split("\n"), on = rows.every((r) => r.startsWith(mark));
-    const text = rows.map((r) => (on ? r.slice(mark.length) : mark + r.replace(/^(#{1,6} |> |- \[[ x]\] |- )/, ""))).join("\n");
-    this.replace(from, to, text, [from + text.length, from + text.length]);
+    let start = from, grown = 0;
+    const edits = rows.map((r): [number, number, string] => {
+      const old = on ? mark.length : (/^(#{1,6} |> |- \[[ x]\] |- )/.exec(r)?.[0].length ?? 0), edit: [number, number, string] = [start, start + old, on ? "" : mark];
+      start += r.length + 1;
+      grown += edit[2].length - old;
+      return edit;
+    });
+    this.replace(edits.reverse(), [to + grown, to + grown]);
   }
 
   /** Enter numa lista continua a lista; num item vazio, sai dela. */
@@ -120,8 +171,8 @@ export class TextEditor {
     const from = value.lastIndexOf("\n", a - 1) + 1, m = value.slice(from, a).match(/^(\s*)(- \[[ xX]\] |[-*+] |> |(\d+)\. )(.*)$/);
     if (!m) return;
     e.preventDefault();
-    if (!m[4]) return this.replace(from, a, "", [from, from]);
+    if (!m[4]) return this.replace([[from, a, ""]], [from, from]);
     const next = `\n${m[1]}${m[3] ? `${Number(m[3]) + 1}. ` : m[2].replace(/\[.\]/, "[ ]")}`;
-    this.replace(a, b, next, [a + next.length, a + next.length]);
+    this.replace([[a, b, next]], [a + next.length, a + next.length]);
   }
 }
