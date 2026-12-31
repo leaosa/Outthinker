@@ -51,7 +51,8 @@ export function grid(ui: Ui): HTMLElement {
     fold.append(icon("down"));
     fold.setAttribute("aria-label", `${open ? "Minimizar" : "Abrir"} ${g.name || "grupo"}`);
     fold.setAttribute("aria-expanded", String(open));
-    const head = el("header", "", fold, el("h3", "", g.name || "Sem nome"), el("small", "", ui.query ? count(items.length) : count(all)));
+    const head = el("header", "", fold, el("h3", "", g.name || "Sem nome"), open && el("small", "", ui.query ? count(items.length) : count(all)));
+    if (!open) head.title = `${g.name || "Sem nome"}: ${count(all)}`;
     const s = el("section", "shelf" + (open ? "" : " folded"), head, open && items.length > 0 && pins(ui, items), ...(open ? inner : []));
     [s.style.background, s.style.color] = groupColor(g);
     return s;

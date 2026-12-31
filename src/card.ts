@@ -170,6 +170,24 @@ export function signature(ui: Ui, o: Item): string {
   return JSON.stringify([rest, ui.editing === o.id, o.type === "page" && settings.previews, o.type === "image" && settings.gifs]);
 }
 
+/** Largura de um grupo minimizado com este nome, medida fora da tela. */
+export function nameMeasurer(): (name: string) => number {
+  const bench = el("div", "bench"), text = el("h3"), known = new Map<string, number>();
+  const fold = el("span", "fold"), node = el("div", "group folded", el("header", "", fold, text));
+  node.style.width = "max-content";
+  bench.setAttribute("aria-hidden", "true");
+  bench.append(node);
+  document.body.append(bench);
+  // Com outra letra, a largura muda.
+  void document.fonts.ready.then(() => known.clear());
+  document.fonts.addEventListener("loadingdone", () => known.clear());
+  return (name) => {
+    let w = known.get(name);
+    if (w === undefined) { text.textContent = name; known.set(name, (w = Math.ceil(node.getBoundingClientRect().width) + 1)); }
+    return w;
+  };
+}
+
 /** Altura real de um item numa largura, medida fora da tela. */
 export function measurer(ui: Ui): (o: Item, w: number) => number {
   const bench = el("div", "bench");

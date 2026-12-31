@@ -4,8 +4,8 @@ import { button, el, iconButton } from "./dom";
 import { still } from "./fly";
 import { icon } from "./icons";
 import { inkNode, inkPath, svg } from "./ink";
-import { byGroup, CARD_W, contentsOf, count, foldedOver, footOf, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing } from "./model";
-import { around, cover, groupUnder, isTurned, pose, turn, within, type Pose } from "./pose";
+import { byGroup, CARD_W, contentsOf, count, foldedOver, footOf, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, nameOf, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, renameGroup, shownW, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing } from "./model";
+import { around, cover, groupUnder, isTurned, pose, turn, within, trim, type Pose } from "./pose";
 import { hasText } from "./receive";
 import { setting, settings } from "./settings";
 import { byReading, innerWidth, landing, tidyInside, units } from "./tidy";
@@ -204,7 +204,9 @@ export class Board {
 
   private flat(n: Thing): Box & { rot?: number } { return { ...(isGroup(n) ? { x: n.x, y: n.y, w: n.w, h: n.h } : this.boxOf(n)), rot: n.rot }; }
   /** Onde algo aparece, com o giro dele e dos grupos em volta. */
-  poseOf(n: Thing, doc = this.ui.store.doc, chain?: Thing[]): Pose { return pose(this.flat(n), (chain as Group[]) ?? (isTurned(doc) ? around(doc, n) : [])); }
+  poseOf(n: Thing, doc = this.ui.store.doc, chain?: Thing[]): Pose { const p = this.whole(n, doc, chain); return isGroup(n) ? trim(p, shownW(n)) : p; }
+  /** O mesmo, mas um grupo minimizado conta com a largura que tem aberto. */
+  private whole(n: Thing, doc = this.ui.store.doc, chain?: Thing[]): Pose { return pose(this.flat(n), (chain as Group[]) ?? (isTurned(doc) ? around(doc, n) : [])); }
   /** Um ponto da tela nas contas de quem está ali: dentro de um grupo girado, elas são as dele reto. */
   modelAt(p: Point): Point { const { doc } = this.ui.store; return within(doc, groupUnder(doc, p), p); }
   private seat(node: HTMLElement | undefined, p: Pose) {
@@ -248,7 +250,7 @@ export class Board {
     const members = byGroup(doc), order: HTMLElement[] = [], used = new Set<string>();
     const put = (id: string, sign: string, make: () => HTMLElement, place: (n: HTMLElement) => void) => {
       const old = this.shown.get(id);
-      const was = old && { x: parseFloat(old.node.style.left), y: parseFloat(old.node.style.top), h: old.node.style.height };
+      const was = old && { x: parseFloat(old.node.style.left), y: parseFloat(old.node.style.top), w: old.node.style.width, h: old.node.style.height };
       const node = old?.sign === sign ? old.node : make();
       if (old && old.node !== node) old.node.replaceWith(node);
       place(node);
@@ -259,7 +261,7 @@ export class Board {
       const now = { x: parseFloat(node.style.left), y: parseFloat(node.style.top) };
       if (!old) node.animate([{ opacity: 0, scale: "0.94" }, { opacity: 1, scale: "1" }], { duration: 240, easing: EASE });
       else if (was && (was.x !== now.x || was.y !== now.y)) node.animate([{ translate: `${was.x - now.x}px ${was.y - now.y}px` }, { translate: "0 0" }], { duration: 340, easing: EASE });
-      if (was?.h && was.h !== node.style.height) node.animate([{ height: was.h }, { height: node.style.height }], { duration: 340, easing: EASE });
+      if (was?.h && was.h !== node.style.height) node.animate([{ width: was.w, height: was.h }, { width: node.style.width, height: node.style.height }], { duration: 340, easing: EASE });
     };
 
     // Os de dentro por cima dos de fora. O que está num grupo minimizado tem `in` e não aparece.
@@ -270,9 +272,10 @@ export class Board {
       const all = total(g), found = ui.query && g.folded !== undefined ? all.filter((o) => matches(ui.query, wordsOf(o))).length : 0;
       const hinted = [...ui.hints].filter(([, to]) => to.id === g.id).map(([i]) => itemById(ui, i)!).filter(Boolean);
       const slot = hinted.length && g.folded === undefined ? this.slotOf(g, [...members.get(g.id)!.filter((o) => o.type !== "stroke").map((o) => this.boxOf(o)), ...tree.get(g.id)!]) : null;
-      put(g.id, JSON.stringify([g.name, g.color, all.length, found, g.folded !== undefined, hinted.map(titleOf), slot]), () => this.group(g, found ? `${found} de ${count(all.length)}` : count(all.length), hinted, slot), (node) => {
+      put(g.id, JSON.stringify([g.name, g.color, all.length, found, g.folded !== undefined, hinted.map(titleOf), slot]), () => this.group(g, found ? `${found} de ${count(all.length)}` : count(all.length), found > 0, hinted, slot), (node) => {
         this.seat(node, this.poseOf(g));
-        Object.assign(node.style, { width: `${g.w}px`, height: `${g.h}px` });
+        Object.assign(node.style, { width: `${shownW(g)}px`, height: `${g.h}px` });
+        node.style.setProperty("--open", `${g.w}px`);
         node.classList.toggle("inner", !tree.get("")!.includes(g));
         node.classList.toggle("picked", ui.picked.has(g.id));
       });
@@ -317,14 +320,18 @@ export class Board {
     return null;
   }
 
-  private group(g: Group, info: string, hinted: Item[], slot: Box | null) {
+  private group(g: Group, info: string, found: boolean, hinted: Item[], slot: Box | null) {
     const [bg, fg] = groupColor(g), first = hinted[0];
     const tip = g.folded === undefined ? "Minimizar" : "Abrir", fold = button("", () => this.ui.fold(g.id), "fold");
     fold.append(icon("down"));
     fold.title = tip;
     fold.setAttribute("aria-label", `${tip} ${g.name || "grupo"}`);
     fold.setAttribute("aria-expanded", String(g.folded === undefined));
-    const head = el("header", "", fold, el("h3", "", g.name || "Sem nome"), el("small", "", info));
+    const head = el("header", "", fold, el("h3", "", nameOf(g)));
+    // Minimizado, o grupo tem o tamanho do nome: a contagem fica na dica, e só o que pede atenção aparece ao lado.
+    const side = g.folded === undefined ? head : el("div", "beside");
+    if (side === head || found) side.append(el("small", "", info));
+    if (side !== head) { head.title = `${nameOf(g)}: ${info}`; head.append(side); }
     const node = this.wrap("group", g.id, "group" + (g.folded === undefined ? "" : " folded"), head);
     Object.assign(node.style, { background: bg, color: fg });
     node.style.setProperty("--ink", fg);
@@ -338,7 +345,8 @@ export class Board {
       const b = button("", accept, "hint");
       b.title = `“${titleOf(first)}” parece ser daqui`;
       b.append(icon("spark"), "Pôr aqui");
-      head.insertBefore(b, head.lastChild);
+      if (side === head) head.insertBefore(b, head.lastChild);
+      else side.prepend(b);
     }
     return node;
   }
@@ -366,7 +374,7 @@ export class Board {
       name.placeholder = "Nome do grupo";
       name.setAttribute("aria-label", "Nome do grupo");
       name.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") { e.stopPropagation(); name.blur(); } });
-      bindText(ui, name, (text) => { const now = ui.store.doc.groups.find((x) => x.id === g.id); if (now) now.name = text; });
+      bindText(ui, name, (text) => { const now = ui.store.doc.groups.find((x) => x.id === g.id); if (now) renameGroup(ui.store.doc, now, text); });
       this.bar.append(name, swatches(Object.entries(GROUP_COLORS).map(([k, v]) => [k, v[1]]), g.color, (color) => ui.store.change((d) => d.groups.forEach((x) => { if (x.id === g.id) x.color = color; }))),
         iconButton(g.folded === undefined ? "fold" : "unfold", `${g.folded === undefined ? "Minimizar" : "Abrir"} (duplo clique no nome)`, () => ui.fold(g.id)), iconButton("trash", "Apagar o grupo com tudo dentro (Delete)", () => ui.remove("group", g.id), "danger"));
       if (this.naming === g.id) requestAnimationFrame(() => { name.focus(); name.select(); });
@@ -527,7 +535,7 @@ export class Board {
     // Quem estava em qual grupo: soltar um grupo em cima de outro não pode misturar o que os dois têm.
     const homes = [...doc.groups, ...doc.items].filter((n) => isGroup(n) || (n.placed && n.type !== "stroke")).map((n) => [n, groupOf(doc, n)?.id] as const);
     const origin = items.map((o) => ({ x: o.x, y: o.y })), from = origin.map((p) => ({ ...p })), nodes = items.map((o) => this.shown.get(o.id)?.node);
-    const box = kind === "group" ? { ...(own as Group) } : this.boxOf(own as Item);
+    const box = kind === "group" ? { ...(own as Group), w: shownW(own as Group) } : this.boxOf(own as Item);
     const lines = this.snapLines(new Set(items.map((o) => o.id)), kind === "group");
     let over: HTMLElement | undefined;
     /** Os grupos em volta de cada um, só até o que está na mão. */
@@ -538,7 +546,7 @@ export class Board {
       if (up || !isTurned(doc)) return;
       up = true;
       // Ao sair de um grupo girado, o cartão continua onde aparece na tela.
-      const by = new Map(picks.map((n) => { const b = this.poseOf(n); return [n, { x: b.x - n.x, y: b.y - n.y }]; }));
+      const by = new Map(picks.map((n) => { const b = this.whole(n); return [n, { x: b.x - n.x, y: b.y - n.y }]; }));
       items.forEach((o, i) => { const d = by.get(picks.find((n) => withInner.get(n.id)!.includes(o))!)!; from[i].x += d.x; from[i].y += d.y; });
     };
     /** O canto de algo que está na mão, nas contas do grupo onde vai cair. */
@@ -671,7 +679,7 @@ export class Board {
       const node = mine.has(o.id) ? undefined : this.shown.get(o.id)?.node;
       if (!node) continue;
       this.seat(node, this.poseOf(o, d));
-      if (isGroup(o)) Object.assign(node.style, { width: `${o.w}px`, height: `${o.h}px` });
+      if (isGroup(o)) Object.assign(node.style, { width: `${shownW(o)}px`, height: `${o.h}px` });
     }
   }
 
@@ -698,7 +706,7 @@ export class Board {
     const { doc } = this.ui.store, a = this.toWorld({ x: 0, y: 0 }), b = this.toWorld({ x: this.root.clientWidth, y: this.root.clientHeight });
     const turned = isTurned(doc), straight = (n: Thing) => !n.rot && (!turned || !around(doc, n).some((g) => g.rot));
     return [...(groups ? doc.groups.filter((g) => !g.in) : []), ...doc.items.filter((o) => o.placed && !o.in && o.type !== "stroke")].filter((o) => !skip.has(o.id) && straight(o))
-      .map((o) => (isGroup(o) ? o : this.boxOf(o))).filter((o) => o.x < b.x && o.x + o.w > a.x && o.y < b.y && o.y + o.h > a.y);
+      .map((o) => (isGroup(o) ? { x: o.x, y: o.y, w: shownW(o), h: o.h } : this.boxOf(o))).filter((o) => o.x < b.x && o.x + o.w > a.x && o.y < b.y && o.y + o.h > a.y);
   }
 
   /** Quanto falta para alinhar bordas ou centros com um vizinho. Desenha as guias. */
@@ -810,7 +818,7 @@ export class Board {
 
   private turning(): Gesture {
     const { ui } = this, before = ui.store.mark(), box = this.selectedBox()!, { doc } = ui.store, o = [...doc.groups, ...doc.items].find((n) => n.id === ui.selected!.id)!;
-    const outer = box.rot - (o.rot ?? 0), chains = new Map((isGroup(o) ? [o, ...contentsOf(doc, o)] : [o]).map((n) => [n, around(doc, n)]));
+    const outer = box.rot - (o.rot ?? 0), inner = isGroup(o) ? contentsOf(doc, o) : [], chains = new Map([o, ...inner].map((n) => [n, around(doc, n)]));
     const c = this.toScreen({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
     return {
       move: (p, e) => {
@@ -818,7 +826,7 @@ export class Board {
         const near = Math.round(deg / 45) * 45;
         if (e.shiftKey) deg = Math.round(deg / 15) * 15;
         else if (Math.abs(deg - near) < 4) deg = near;
-        turn(o, deg - outer);
+        turn(o, deg - outer, inner);
         for (const [n, chain] of chains) this.seat(this.shown.get(n.id)?.node, this.poseOf(n, doc, chain));
         this.placeBar();
       },

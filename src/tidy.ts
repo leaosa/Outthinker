@@ -5,8 +5,8 @@
  * esquerda para a direita). Dentro de um grupo, cada cartão fica na coluna em que a pessoa pôs: mover um não troca
  * os outros de coluna. Organizar de novo sem mudar nada não mexe em nada.
  */
-import { CARD_W, foldedOver, footOf, GROUP_HEAD, groupOf, hold, isGroup, placeInGroup, strokeHeight, type Box, type Doc, type Group, type Item, type Node, type Pin, type Stroke } from "./model";
-import { keepCorner } from "./pose";
+import { CARD_W, closedW, foldedOver, footOf, GROUP_HEAD, groupOf, hold, isGroup, placeInGroup, shownW, strokeHeight, type Box, type Doc, type Group, type Item, type Node, type Pin, type Stroke } from "./model";
+import { footShown, keepCorner } from "./pose";
 
 const GAP = 20;
 /** Entre um grupo e o de baixo sobra espaço para o nome dele, que cresce quando o quadro está afastado. */
@@ -125,7 +125,9 @@ function plan(doc: Doc, height: Height) {
  * o necessário. Com `grow`, o grupo não encolhe: é assim enquanto a pessoa arrasta, para ele não fugir da mão.
  */
 export function tidyInside(doc: Doc, height: Height, grow = false) {
-  const { empty, roots, loose, strokes, back, move, fill, finish, foot: box, reading } = plan(doc, height);
+  const { empty, roots, loose, strokes, back, move, fill, finish, foot, reading } = plan(doc, height);
+  /** Um grupo minimizado só ocupa o nome dele: dá para pôr outras coisas ao lado. */
+  const box = (n: Node) => (isGroup(n) ? footShown(n) : foot(n));
   const held = new Set<Item>(strokes.map((s) => s.stroke));
   const around: Node[] = [...roots, ...loose.filter((o) => !held.has(o))];
   const drop = (o: Node, y: number) => { const to = o.rot ? o.y + y - box(o).y : y; if (isGroup(o)) move(o, o.x, to); else o.y = to; };
@@ -141,7 +143,8 @@ export function tidyInside(doc: Doc, height: Height, grow = false) {
   const tall = (g: Group, need: number) => (grow || empty(g) ? Math.max(g.h, back.get(g)!, need) : Math.max(110, need, g.tall ?? 0));
   for (const g of reading(roots)) {
     if (g.folded !== undefined) continue;
-    const old = box(g), was = g.h;
+    // Acabou de abrir: antes só o nome ocupava espaço, e o que estava ao lado dele precisa sair.
+    const old = back.get(g) ? footShown(g, closedW(g)) : box(g), was = g.h;
     g.h = tall(g, fill(g, units(g), tall));
     const by = keepCorner(g, was);
     move(g, g.x + by.x, g.y + by.y);
@@ -157,11 +160,12 @@ export function tidyInside(doc: Doc, height: Height, grow = false) {
     }
     if (box(g).y !== was.y) push(g, was);
   });
-  // Um cartão solto ao lado de um grupo girado não pode ficar onde o grupo estaria reto: passaria a ser dele.
+  // Um cartão solto ao lado de um grupo girado não pode ficar onde o grupo estaria reto: passaria a ser dele. O mesmo
+  // vale para um grupo minimizado que ganhou um nome mais comprido.
   for (const o of loose) for (const g of roots) {
-    if (!g.rot || !isPin(o)) continue;
+    if ((!g.rot && g.folded === undefined) || !isPin(o)) continue;
     const x = o.x + o.w / 2, y = o.y + Math.min(50, height(o, o.w) / 2);
-    if (x >= g.x && x <= g.x + g.w && y >= g.y && y <= g.y + g.h) { drop(o, Math.ceil(box(g).y + box(g).h + GAP)); }
+    if (x >= g.x && x <= g.x + shownW(g) && y >= g.y && y <= g.y + g.h) { drop(o, Math.ceil(box(g).y + box(g).h + GAP)); }
   }
   finish();
 }
@@ -250,7 +254,7 @@ export function tidy(doc: Doc, height: Height, shape = 2.4, folding = false) {
 /** Um desenho feito em cima de um cartão, nota ou grupo acompanha ele. */
 function anchors(strokes: Stroke[], pins: Pin[], groups: Group[], height: Height) {
   if (!strokes.length) return [];
-  const boxes = [...pins.map((on) => ({ on: on as Node, x: on.x, y: on.y, w: on.w, h: height(on, on.w) })), ...groups.sort((a, b) => a.w * a.h - b.w * b.h).map((on) => ({ on: on as Node, x: on.x, y: on.y, w: on.w, h: on.h }))];
+  const boxes = [...pins.map((on) => ({ on: on as Node, x: on.x, y: on.y, w: on.w, h: height(on, on.w) })), ...groups.sort((a, b) => a.w * a.h - b.w * b.h).map((on) => ({ on: on as Node, x: on.x, y: on.y, w: shownW(on), h: on.h }))];
   return strokes.flatMap((stroke) => {
     const x = stroke.x + stroke.w / 2, y = stroke.y + strokeHeight(stroke) / 2;
     const b = boxes.find((o) => !(stroke.in === "" && (isGroup(o.on) || o.on.in)) && x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h);

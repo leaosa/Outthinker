@@ -217,6 +217,15 @@ export function heightOf(o: Item, w = o.w): number {
   }
 }
 
+let nameWidth = (name: string) => 58 + name.length * 12;
+/** Troca a estimativa pela medida do nome na tela (ver card.ts). */
+export const measureNames = (measure: (name: string) => number) => { nameWidth = measure; };
+export const nameOf = (g: Group) => g.name || "Sem nome";
+/** Largura do grupo minimizado: só o nome. Um nome comprido não passa da largura do grupo aberto. */
+export const closedW = (g: Group) => Math.min(g.w, nameWidth(nameOf(g)));
+/** A largura que aparece. `w` continua sendo a do grupo aberto, para ele voltar igual. */
+export const shownW = (g: Group) => (g.folded === undefined ? g.w : closedW(g));
+
 interface Point { x: number; y: number }
 export interface Box extends Point { w: number; h: number }
 /** O item pertence ao grupo onde está este ponto, perto do alto dele. */
@@ -234,7 +243,7 @@ export function foldedOver(doc: Doc, n: Node): Group | null {
 }
 /** O grupo do ponto; com grupos sobrepostos vale o menor, que é o de dentro. */
 export function groupAt(doc: Doc, p: Point, skip?: Set<Node>): Group | null {
-  return doc.groups.filter((g) => inside(g, p) && !skip?.has(g) && !foldedOver(doc, g)).sort((a, b) => area(a) - area(b))[0] ?? null;
+  return doc.groups.filter((g) => inside({ ...g, w: shownW(g) }, p) && !skip?.has(g) && !foldedOver(doc, g)).sort((a, b) => area(a) - area(b))[0] ?? null;
 }
 /**
  * O grupo onde um item ou outro grupo está. Vale o lugar no quadro: um item pertence ao grupo embaixo dele, e um
@@ -389,6 +398,13 @@ export function placeInGroup(doc: Doc, n: Node, g: Group) {
   const others = [...doc.items, ...doc.groups].filter((o) => o !== n && groupOf(doc, o) === g);
   Object.assign(n, { in: g.id, flow: true, x: g.x + 17, y: Math.max(g.y + GROUP_HEAD, ...others.map((o) => o.y)) + 1 });
   if (!isGroup(n)) n.placed = true;
+}
+
+/** Minimizado, o grupo cresce com o nome: um cartão solto ao lado não passa a ser dele por isso. */
+export function renameGroup(doc: Doc, g: Group, name: string) {
+  const loose = doc.items.filter((o) => o.placed && !groupOf(doc, o));
+  g.name = name;
+  for (const o of loose) if (groupOf(doc, o) === g) o.in = "";
 }
 
 /** Dia local, como "2026-12-22". */

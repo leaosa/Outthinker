@@ -3,14 +3,14 @@ import { listen } from "@tauri-apps/api/event";
 import { Board } from "./board";
 import { boards, fromBase64, inApp, isLinux } from "./boards";
 import { readText, readTransfer, type Captured } from "./capture";
-import { measurer, metaOf, mini } from "./card";
+import { measurer, metaOf, mini, nameMeasurer } from "./card";
 import { openCropper } from "./crop";
 import { button, el, iconButton } from "./dom";
 import { TextEditor } from "./editor";
 import { icon } from "./icons";
 import { decodeDataUrl, isVideoFile, mediaUrl, mimeOf, readMedia, saveMedia } from "./media";
 import { BoardMenu } from "./menu";
-import { boardName, CARD_W, contentsOf, count, freeSpot, fold, groupOf, hostOf, isGroup, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, removeAll, restore, titleOf, toggleFold, wordsOf, type Doc, type Item, type Node } from "./model";
+import { boardName, CARD_W, contentsOf, count, freeSpot, fold, groupOf, hostOf, isGroup, measureNames, membersOf, newId, newPage, newPicture, newText, newVideo, nextColor, placeInGroup, readTakeout, removeAll, restore, titleOf, toggleFold, wordsOf, type Doc, type Item, type Node } from "./model";
 import { BRUSHES, drawOptions, textOptions, type TextStyle } from "./options";
 import { ALL_MAX, details, inbox, inboxOf } from "./panel";
 import { trashPanel } from "./trash";
@@ -156,7 +156,7 @@ const ui: Ui = {
   },
   turn(by) {
     const ids = new Set(ui.picked.size ? ui.picked : ui.selected ? [ui.selected.id] : []);
-    store.change((d) => { for (const n of [...d.groups, ...d.items]) if (ids.has(n.id)) turn(n, by === undefined ? 0 : (n.rot ?? 0) + by); });
+    store.change((d) => { for (const n of [...d.groups, ...d.items]) if (ids.has(n.id)) turn(n, by === undefined ? 0 : (n.rot ?? 0) + by, isGroup(n) ? contentsOf(d, n) : []); });
   },
   turnMenu(at) {
     popup.show(at, ui.compact, () => [
@@ -191,6 +191,7 @@ const ui: Ui = {
   say,
 };
 ui.height = measurer(ui);
+measureNames(nameMeasurer());
 /** A mudança em curso é só abrir ou minimizar um grupo: ele não pode sair do lugar (ver tidy.ts). */
 let folding = false;
 store.tidy = (doc) => (doc.auto ? tidy(doc, ui.height, ui.compact ? 0.6 : 2.4, folding) : tidyInside(doc, ui.height));
@@ -960,7 +961,9 @@ window.addEventListener("drop", (e) => {
 stage.append(board.root, scroll, top, tools, zoom, options, scrim, side);
 app.append(stage, status, watch.root, sketch.root, menu.root, receive.root, popup.root, toast, picker, printPicker);
 setupTitlebar(async () => { editor.close(); (document.activeElement as HTMLElement | null)?.blur(); await store.flush(); });
-await Promise.all([store.load(), loadMeaning("/sentidos.bin")]);
+// A letra manuscrita vem antes do primeiro desenho: medir com outra letra daria alturas erradas. O prazo é só para nunca travar a abertura.
+const letter = Promise.race([document.fonts.load("18px Excalifont").catch(() => {}), new Promise((done) => setTimeout(done, 2000))]);
+await Promise.all([store.load(), loadMeaning("/sentidos.bin"), letter]);
 if (store.problem) say(store.problem);
 render();
 void document.fonts.ready.then(() => { opened = true; refresh(); });

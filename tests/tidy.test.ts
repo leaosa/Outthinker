@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { emptyDoc, contentsOf, groupOf, membersOf, newNote, newStroke, newVideo, placeInGroup, toggleFold, type Doc, type Item } from "../src/model";
+import { emptyDoc, contentsOf, groupOf, membersOf, newNote, newStroke, newVideo, placeInGroup, renameGroup, shownW, toggleFold, type Doc, type Item } from "../src/model";
 import { heightOf, strokeHeight } from "../src/model";
+import { pose, spin, trim, turn } from "../src/pose";
 import { landing, tidy, tidyInside, type Height } from "../src/tidy";
 
 const height: Height = (o, w) => (o.type === "video" ? (w * 9) / 16 + 70 + o.why.length : o.type === "note" ? 50 + o.text.length : 80);
@@ -368,5 +369,57 @@ describe("largura escolhida", () => {
     Object.assign(b, { w: 5000, in: g.id });
     tidyInside(d, height);
     expect(b.x + b.w).toBeLessThanOrEqual(g.x + g.w);
+  });
+});
+
+describe("minimizado, o grupo tem o tamanho do nome", () => {
+  /** Um grupo minimizado de 460 com uma nota ao lado do nome, dentro da largura que ele tem aberto. */
+  const beside = (rot?: number) => {
+    const d = emptyDoc(), g = { id: "g", name: "Vida", color: "roxo", x: 0, y: 0, w: 460, h: 400, ...(rot && { rot }) }, inner = newNote({ id: "dentro", text: "oi", placed: true, x: 20, y: 60 });
+    d.groups.push(g);
+    d.items.push(inner);
+    tidyInside(d, height);
+    const at = [g.x, g.y];
+    toggleFold(d, g);
+    tidyInside(d, height);
+    const o = newNote({ id: "ao lado", text: "oi", placed: true, x: g.x + 200, y: g.y + 5 });
+    if (!rot) d.items.push(o);
+    return { d, g, o, at };
+  };
+  it("a nota ao lado não é dele nem sai do lugar, e abrir a empurra sem mover o grupo", () => {
+    const { d, g, o, at } = beside();
+    tidyInside(d, height);
+    expect([shownW(g) < 200, g.w, o.x, o.y, groupOf(d, o)]).toEqual([true, 460, 200, 5, null]);
+    toggleFold(d, g);
+    tidyInside(d, height);
+    expect([g.x, g.y, g.w]).toEqual([...at, 460]);
+    expect(o.y).toBeGreaterThanOrEqual(g.y + g.h);
+    expect(membersOf(d, g).map((n) => n.id)).toEqual(["dentro"]);
+  });
+  it("um nome mais comprido não engole a nota ao lado", () => {
+    const { d, g, o } = beside();
+    renameGroup(d, g, "Um nome bem mais comprido que antes");
+    tidyInside(d, height);
+    expect([groupOf(d, o), o.in]).toEqual([null, undefined]);
+    expect(o.y).toBeGreaterThanOrEqual(g.h);
+  });
+  it("nunca passa da largura que tem aberto", () => {
+    const { g } = beside();
+    g.name = "x".repeat(200);
+    expect(shownW(g)).toBe(460);
+  });
+  it("gira em volta do nome, e abre com o nome no mesmo canto", () => {
+    const { d, g } = beside();
+    const shown = () => { const p = trim(pose(g, []), shownW(g)); return [p.x + p.w / 2, p.y + p.h / 2]; };
+    const [x, y] = shown();
+    turn(g, 40, contentsOf(d, g));
+    expect(shown()[0]).toBeCloseTo(x);
+    expect(shown()[1]).toBeCloseTo(y);
+    const corner = () => spin(g, { x: g.x + g.w / 2, y: g.y + g.h / 2 }, 40), was = corner();
+    toggleFold(d, g);
+    tidyInside(d, height);
+    expect(corner().x).toBeCloseTo(was.x);
+    expect(corner().y).toBeCloseTo(was.y);
+    expect(membersOf(d, g).map((n) => n.id)).toEqual(["dentro"]);
   });
 });
