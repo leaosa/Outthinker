@@ -8,7 +8,7 @@ import { byGroup, CARD_W, contentsOf, count, foldedOver, footOf, freeSpot, group
 import { around, cover, groupUnder, isTurned, pose, turn, within, trim, type Pose } from "./pose";
 import { hasText } from "./receive";
 import { setting, settings } from "./settings";
-import { byReading, innerWidth, landing, tidyInside, units } from "./tidy";
+import { byReading, innerWidth, landing, spot, tidyInside, units } from "./tidy";
 import { bindText, itemById, type Point, type Selected, type Ui } from "./ui";
 
 const MIN_SCALE = 0.1;
@@ -393,14 +393,22 @@ export class Board {
         iconButton("behind", "Enviar para trás (Ctrl+Shift+↓)", () => ui.stack(o, false)), iconButton("trash", "Apagar (Delete)", () => ui.remove("item", o.id), "danger"));
     }
     if (ui.picked.size > 1) this.bar.append(el("span", "tally", `${ui.picked.size} selecionados`), iconButton("group", "Juntar num grupo (Ctrl+G)", ui.groupPicked), iconButton("trash", "Apagar (Delete)", ui.removePicked, "danger"));
+    const loose = this.byHand();
+    if (loose.length && this.bar.childElementCount) this.bar.insertBefore(iconButton("tidy", "Devolver à grade", () => ui.regrid(loose)), this.bar.lastChild);
     if (this.bar.childElementCount && (g || o)) this.bar.insertBefore(iconButton("turn", "Girar (R)", (e) => { const r = (e.currentTarget as Element).getBoundingClientRect(); ui.turnMenu({ x: r.left, y: r.bottom + 8 }); }), this.bar.lastChild);
     this.bar.hidden = !this.bar.childElementCount;
     this.frame.dataset.kind = g ? "group" : o?.type === "stroke" ? "stroke" : "item";
-    this.frame.classList.toggle("fixed", !!g && !!doc.auto);
+    this.frame.classList.toggle("fixed", !!g && !!doc.auto && !g.own);
     // Nas colunas, um item começa sempre no alto e à esquerda do lugar dele: cresce para a direita e para baixo.
-    this.frame.classList.toggle("column", !!o && o.type !== "stroke" && (!!doc.auto || !!groupOf(doc, o)));
+    this.frame.classList.toggle("column", !!o && o.type !== "stroke" && !o.own && (!!doc.auto || !!groupOf(doc, o)));
     this.frame.classList.toggle("folded", g?.folded !== undefined);
     this.placeBar();
+  }
+
+  /** Dos selecionados, os que foram postos à mão onde existe uma grade para voltar. */
+  byHand(): string[] {
+    const { ui } = this, { doc } = ui.store, ids = ui.picked.size ? ui.picked : new Set([ui.selected?.id]);
+    return [...doc.groups, ...doc.items].filter((n) => n.own && ids.has(n.id) && (doc.auto || groupOf(doc, n))).map((n) => n.id);
   }
 
   private selectedBox(): (Box & { rot: number }) | null {
@@ -562,7 +570,8 @@ export class Board {
     };
     // O quadro sem o que está na mão, arrumado: é nele que se decide onde o cartão entra.
     let rest: Doc | null = null, seen: Doc | null = null, target: Group | null = null, key = "";
-    let falls: { id: string; g: Group | null; to: Point; key: string }[] = [];
+    /** `to` é o lugar; posto à mão dentro de um grupo, é contado a partir do canto dele, que ainda pode andar. */
+    let falls: { id: string; g: Group | null; to: Point; key: string; own: boolean; mates: { id: string; at: Point }[] }[] = [];
     const pins = picks.filter((n) => isGroup(n) || n.type !== "stroke");
     const lifted = () => {
       const d = structuredClone(doc);
@@ -575,33 +584,48 @@ export class Board {
     /** Leva o que está na mão para o lugar onde vai cair, com o grupo já escolhido. */
     const land = (d: Doc) => {
       const all = new Map<string, Thing>([...d.groups, ...d.items].map((o) => [o.id, o]));
-      for (const { id, g, to } of falls) {
-        const n = all.get(id)!, dx = to.x - n.x, dy = to.y - n.y;
-        for (const { id: k } of withInner.get(id)!) { const o = all.get(k)!; o.x += dx; o.y += dy; }
+      const put = (ids: string[], n: Thing, to: Point) => { const dx = to.x - n.x, dy = to.y - n.y; for (const k of ids) { const o = all.get(k)!; o.x += dx; o.y += dy; } };
+      for (const { id, g, to, own, mates } of falls) {
+        const n = all.get(id)!, home = own && g ? (all.get(g.id) as Group) : { x: 0, y: 0 };
+        // Os da mesma fileira passam a ficar onde estão.
+        for (const m of mates) { const o = all.get(m.id)!; put([m.id, ...(isGroup(o) ? contentsOf(d, o).map((k) => k.id) : [])], o, { x: home.x + m.at.x, y: home.y + m.at.y }); o.own = true; }
+        put(withInner.get(id)!.map((o) => o.id), n, { x: home.x + to.x, y: home.y + to.y });
         n.in = g?.id ?? "";
+        if (own) n.own = n.drop = true;
+        else delete n.own;
       }
     };
     /** Onde cada um cai. Vários mantêm a posição entre si; os de cima, na mesma coluna, empurram os de baixo. */
-    const aim = (d: Doc) => {
-      const before: { g: Group; box: Box }[] = [];
+    const aim = (d: Doc, magnet: boolean) => {
+      const before: { g: Group; box: Box }[] = [], taken = new Map<string, Box[]>();
+      let sorted = false; // o primeiro entrou na fila da grade: os outros vão junto
       falls = pins.map((n, i) => {
         const g = target ?? (isGroup(n) ? null : under(d, n));
-        if (!g || g.folded !== undefined) return { id: n.id, g, to: n, key: "" };
+        // No quadro livre, cada coisa fica onde for solta, até em cima de outra.
+        if (g ? g.folded !== undefined : !doc.auto) return { id: n.id, g, to: n, key: "", own: !g, mates: [] };
+        const at = g ? into(d, g, n) : n, all = new Map<string, Thing>([...d.groups, ...d.items].map((o) => [o.id, o])), home = g ?? { x: 0, y: 0 };
+        const also = taken.get(g?.id ?? "") ?? [];
+        const s = spot(doc, d, { ...n, x: at.x, y: at.y }, g, ui.height, magnet && !i, also);
+        if (!g || (s.own && !sorted)) {
+          taken.set(g?.id ?? "", [...also, footOf({ ...n, x: s.x, y: s.y }, this.flat(n).h)]);
+          return { id: n.id, g, to: { x: s.x - home.x, y: s.y - home.y }, key: s.key, own: true, mates: s.mates.map((id) => ({ id, at: { x: all.get(id)!.x - home.x, y: all.get(id)!.y - home.y } })) };
+        }
+        sorted = true;
         const box = isGroup(n) ? n : this.boxOf(n);
         const above = before.filter((o) => o.g === g && o.box.x < box.x + box.w / 2 && o.box.x + o.box.w > box.x + box.w / 2).reduce((h, o) => h + o.box.h + 14, 0);
         before.push({ g, box: { x: box.x, y: box.y, w: box.w, h: box.h } });
-        const { key, x, y } = ((q) => landing(doc, d, { ...n, x: q.x, y: q.y - above }, g, ui.height))(into(d, g, n));
-        return { id: n.id, g, to: { x, y: y + i / 1000 }, key };
+        const { key, x, y } = ((q) => landing(doc, d, { ...n, x: q.x, y: q.y - above }, g, ui.height))(at);
+        return { id: n.id, g, to: { x, y: y + i / 1000 }, key, own: false, mates: [] };
       });
     };
     /** Enquanto arrasta, os outros abrem espaço e o lugar da queda aparece tracejado. */
-    const preview = (p: Point) => {
+    const preview = (p: Point, magnet: boolean) => {
       rest ??= seen = lifted();
       const below = groupUnder(rest, p) ?? (isGroup(own) ? null : under(rest, own)), last = target && seen!.groups.find((g) => g.id === target!.id);
       // O grupo cresceu para receber o cartão: continua valendo na parte nova.
       const stay = last && last.folded === undefined && ((q) => q.x >= last.x && q.x <= last.x + last.w && q.y >= last.y && q.y <= last.y + last.h)(within(seen!, last, p)) && !(below && below.id !== last.id && contentsOf(rest, last).includes(below));
       target = stay ? rest.groups.find((g) => g.id === last.id)! : below;
-      aim(rest);
+      aim(rest, magnet);
       const now = falls.map((f) => f.key).join(), inside = new Set(falls.filter((f) => f.key).map((f) => f.id));
       if (now !== key || !this.world.classList.contains("sorting")) {
         key = now;
@@ -638,7 +662,7 @@ export class Board {
         });
         items.forEach((o, i) => this.seat(nodes[i], this.poseOf(o, doc, chains[i])));
         {
-          const g = !isGroup(own) && !pins.length ? under(doc, own) : preview(this.toWorld(p)), node = g ? this.shown.get(g.id)?.node : undefined;
+          const g = !isGroup(own) && !pins.length ? under(doc, own) : preview(this.toWorld(p), settings.snap && !e.altKey), node = g ? this.shown.get(g.id)?.node : undefined;
           if (node !== over) { over?.classList.remove("over"); node?.classList.add("over"); over = node; }
         }
         this.placeBar();
@@ -653,6 +677,7 @@ export class Board {
             if (closed) for (const n of pins) placeInGroup(doc, n, closed);
             else land(doc);
           }
+          for (const n of picks) if (!isGroup(n) && n.type === "stroke") n.own = true;
           // O que foi movido fica por cima.
           for (const n of picks) {
             if (isGroup(n)) doc.groups.push(...doc.groups.splice(doc.groups.indexOf(n), 1));
@@ -748,10 +773,12 @@ export class Board {
     const across = /[ew]/.test(knob), down = /[ns]/.test(knob);
     // Um grupo não fica menor que o que está nele.
     const low = sized ? Math.max(110, ...inner.filter(({ n }) => n.in === undefined).map(({ n }) => { const b = footOf(n, this.flat(n).h); return b.y + b.h + 17 - own.y; })) : 0;
+    const slim = Math.max(200, ...(left ? [] : inner.filter(({ n }) => n.own && n.in === undefined && groupOf(store.doc, n) === own).map(({ n }) => { const b = footOf(n, this.flat(n).h); return b.x + b.w + 17 - own.x; })));
     const face = node?.firstElementChild as HTMLElement | undefined, chosen = isGroup(own) ? undefined : own.h;
     /** Tem imagem ou desenho, que preenche qualquer altura. Um texto pede a altura dele. */
     const stretchy = !isGroup(own) && (own.type === "stroke" || !!face?.querySelector(":scope > :is(.play, .thumb, .picture)"));
-    const home = !isGroup(own) && own.type !== "stroke" ? groupOf(store.doc, own) : null, widest = home ? innerWidth(home) : 1600;
+    const home = !isGroup(own) && own.type !== "stroke" ? groupOf(store.doc, own) : null, widest = home && !(own as Item).own ? innerWidth(home) : 1600;
+    const cols = sized ? units(sized) : 0;
     let pulled = false;
     return {
       move: (p, e) => {
@@ -762,8 +789,9 @@ export class Board {
         const wide = box.w + (left ? -lx : lx), high = box.h + (top ? -ly : ly);
         const g = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined, o = itemById(ui, s.id);
         if (g) {
-          const w = across ? Math.round(Math.max(200, wide)) : box.w, h = down ? Math.round(Math.max(low, high)) : box.h;
+          const w = across ? Math.round(Math.max(slim, wide)) : box.w, h = down ? Math.round(Math.max(low, high)) : box.h;
           if (down) g.tall = Math.round(Math.max(110, high));
+          if (across) delete g.base; // a largura agora é a que a pessoa está dando
           Object.assign(g, { w, h, x: Math.round(left ? box.x + box.w - w : box.x), y: Math.round(top ? box.y + box.h - h : box.y) });
           if (g.rot) {
             const c = corner(w, h, { x: 0, y: 0 }), by = { x: fixed.x - c.x - w / 2 - g.x, y: fixed.y - c.y - h / 2 - g.y };
@@ -807,10 +835,11 @@ export class Board {
         }
         // Muito largo, o meio dele pode passar da borda: continua sendo do grupo.
         if (home) own.in = home.id;
+        if (own.own) own.drop = true;
         // Encolher o grupo rearruma o que está nele, em vez de deixar cartões para fora.
         for (const [n, id] of homes) if (id) n.in = id;
         // Outro número de colunas: os cartões se espalham de novo por elas.
-        if (sized && units(sized) !== units(box)) for (const [n, id] of homes) if (id === sized.id) n.flow = true;
+        if (sized && units(sized) !== cols) for (const [n, id] of homes) if (id === sized.id && !n.own) n.flow = true;
         store.commit(before);
       },
     };

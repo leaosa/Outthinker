@@ -63,6 +63,8 @@ export interface Ui {
   fold(id: string): void;
   toggleGif(id: string): void;
   toggleAuto(): void;
+  /** Devolve à grade o que foi posto à mão: estes, ou tudo. */
+  regrid(ids?: string[]): void;
   /** Leva "Para organizar" para o quadro, já em grupos e colunas. */
   placeAll(): void;
   /** Busca o título e a imagem que ainda faltam. */

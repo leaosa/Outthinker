@@ -34,6 +34,10 @@ interface Base {
   in?: string;
   /** Acabou de chegar ao grupo sem lugar escolhido: vai para a coluna mais curta quando o quadro for arrumado. */
   flow?: boolean;
+  /** Posto à mão: fica exatamente onde a pessoa deixou, e a grade dos outros se ajeita em volta (ver tidy.ts). */
+  own?: boolean;
+  /** Acabou de ser solto: se encostar em outro posto à mão, é o outro que desce. */
+  drop?: boolean;
 }
 export interface Video extends Base { type: "video"; yt: string; title: string; channel: string; why: string; moments: Moment[];
   /** Descrição, palavras-chave e gênero dados pelo YouTube: ajudam a escolher a categoria. */
@@ -72,8 +76,12 @@ export interface Group { id: string; name: string; color: string; x: number; y: 
   rot?: number;
   /** Acabou de abrir: a altura a que volta quando o quadro for arrumado. */
   back?: number;
+  /** Largura escolhida, com que as colunas são contadas. Só existe enquanto algo posto à mão deixa o grupo mais largo que ela. */
+  base?: number;
   in?: string;
-  flow?: boolean }
+  flow?: boolean;
+  own?: boolean;
+  drop?: boolean }
 export type Node = Item | Group;
 export const isGroup = (n: Node): n is Group => !("type" in n);
 
@@ -319,6 +327,7 @@ export function restore(doc: Doc, id: string, height: HeightOf = heightOf): Node
     // Bem abaixo de tudo, para um desenho que veio junto não grudar em outro cartão. As colunas acertam o lugar.
     move(home.x + 17 - root.x, home.y + 1e5 - root.y);
     Object.assign(root, { in: home.id, flow: true });
+    delete root.own; // o lugar dele pode já ser de outro
   } else if (isGroup(root) || root.placed) {
     const h = isGroup(root) ? root.h : height(root, root.w);
     if (!isFree(doc, { x: root.x, y: root.y, w: root.w, h }, height)) { const p = freeSpot(doc, root.w, h, root, height); move(p.x - root.x, p.y - root.y); }
@@ -397,6 +406,7 @@ export function freeSpot(doc: Doc, w: number, h: number, from: Point, height: He
 export function placeInGroup(doc: Doc, n: Node, g: Group) {
   const others = [...doc.items, ...doc.groups].filter((o) => o !== n && groupOf(doc, o) === g);
   Object.assign(n, { in: g.id, flow: true, x: g.x + 17, y: Math.max(g.y + GROUP_HEAD, ...others.map((o) => o.y)) + 1 });
+  delete n.own;
   if (!isGroup(n)) n.placed = true;
 }
 

@@ -81,6 +81,16 @@ const ui: Ui = {
     if (list.length < 2) return;
     // Todos no mesmo grupo: o novo nasce dentro dele. Senão, nasce solto, no primeiro espaço livre perto deles.
     const homes = new Set(list.map((n) => groupOf(doc, n))), home = homes.size === 1 ? [...homes][0] : null;
+    // Arrumados à mão: o grupo nasce em volta deles, do jeito que estão.
+    if (homes.size === 1 && !home?.rot && list.every((n) => n.own && !n.rot)) {
+      const x = Math.min(...list.map((n) => n.x)), y = Math.min(...list.map((n) => n.y));
+      const w = Math.max(...list.map((n) => n.x + n.w)) - x, h = Math.max(...list.map((n) => n.y + (isGroup(n) ? n.h : ui.height(n, n.w)))) - y;
+      ui.picked.clear();
+      return board.addGroup({ x: x - 17, y: y - 47, w: w + 34, h: h + 64 }, (_, g) => {
+        Object.assign(g, { in: home?.id ?? "", own: true, drop: true });
+        for (const n of list) n.in = g.id;
+      });
+    }
     const w = Math.max(widthFor(list.length), ...list.map((n) => (isGroup(n) ? n.w + 34 : 0)));
     const tall = list.reduce((s, n) => s + (isGroup(n) ? n.h * 2 : ui.height(n, CARD_W)) + 14, 0) / Math.max(1, Math.round(w / (CARD_W + 20)));
     const from = { x: Math.min(...list.map((n) => n.x)), y: Math.min(...list.map((n) => n.y)) };
@@ -135,7 +145,7 @@ const ui: Ui = {
     if (!ui.compact) ui.selected = null;
     if (onBoard()) afterRender = () => { const o = itemById(ui, item.id); if (o) board.reveal(o); };
   },
-  unplace(item) { patch(item.id, (o) => (o.placed = false)); },
+  unplace(item) { patch(item.id, (o) => { o.placed = false; delete o.own; }); },
   remove(_, id) {
     if (ui.selected?.id === id) ui.selected = null;
     erase([id]);
@@ -183,7 +193,12 @@ const ui: Ui = {
   toggleAuto() {
     if (!store.doc.auto || unsorted()) return organize("Tudo em colunas. O que você mover se encaixa de novo.");
     store.change((d) => { d.auto = false; });
-    say("O que está solto fica onde você soltar. Os grupos continuam arrumados por dentro.", "Desfazer", store.undo);
+    say("O que está solto fica onde você soltar. Dentro dos grupos, a grade arruma só o que você não puser à mão.", "Desfazer", store.undo);
+  },
+  regrid(ids) {
+    const all = [...store.doc.groups, ...store.doc.items].filter((n) => n.own && (!ids || ids.includes(n.id))).map((n) => n.id);
+    store.change((d) => { for (const n of [...d.groups, ...d.items]) if (all.includes(n.id)) delete n.own; });
+    if (all.length) say(all.length > 1 ? `${all.length} de volta na grade.` : "De volta na grade.", "Desfazer", store.undo);
   },
   placeAll: () => organize(""),
   want,
@@ -263,7 +278,7 @@ function sortInto(d: Doc, fresh: Item[]): number {
     else left.push(o);
   }
   // O que já estava solto ajuda a formar uma categoria nova, mas sozinho não sai do lugar.
-  const loose = d.items.filter((o) => o.placed && o.type !== "stroke" && !fresh.includes(o) && !unknown(o) && !groupOf(d, o));
+  const loose = d.items.filter((o) => o.placed && o.type !== "stroke" && !o.own && !fresh.includes(o) && !unknown(o) && !groupOf(d, o));
   let made = 0;
   for (const c of categories([...left, ...loose], d.groups.map((g) => g.name))) {
     if (!c.items.some((o) => left.includes(o))) continue;
@@ -289,8 +304,8 @@ function settle() {
   let made = 0;
   if (store.doc.auto) store.live((d) => {
     // Organizando tudo, começa de novo com o que se sabe agora. Senão, só mexe no que estava à espera e ninguém moveu.
-    const again = d.groups.filter((g) => organizing?.has(g.id)), had = new Set([...late.values(), ...again.map((g) => g.id)]);
-    const list = [...new Set([...again.flatMap((g) => membersOf(d, g)), ...d.items.filter((o) => late.has(o.id) && o.placed && groupOf(d, o)?.id === late.get(o.id))])];
+    const again = d.groups.filter((g) => organizing?.has(g.id) && !g.own && !membersOf(d, g).some((o) => o.own)), had = new Set([...late.values(), ...again.map((g) => g.id)]);
+    const list = [...new Set([...again.flatMap((g) => membersOf(d, g)), ...d.items.filter((o) => late.has(o.id) && o.placed && !o.own && groupOf(d, o)?.id === late.get(o.id))])];
     for (const o of list) o.placed = false;
     // Só some o grupo que o próprio app criou.
     d.groups = d.groups.filter((g) => !again.includes(g) && (!had.has(g.id) || !isOwnName(g.name) || membersOf(d, g).length));
@@ -314,13 +329,15 @@ function organize(text: string) {
     list = [...inbox, ...looseOf(d)];
     made = sortInto(d, list);
   });
+  const kept = [...store.doc.groups, ...store.doc.items].filter((n) => n.own && !groupOf(store.doc, n)).length;
   organizing = lookUp(list) ? new Set(store.doc.groups.filter((g) => !old.has(g.id)).map((g) => g.id)) : null;
   ui.selected = null;
   afterRender = board.fit;
   if (organizing) say("Lendo os títulos e as descrições para escolher as categorias.", "Desfazer", store.undo);
+  else if (kept) say(`Organizado. ${kept > 1 ? `${kept} que você posicionou ficaram` : "O que você posicionou ficou"} no lugar.`, "Arrumar também", () => { ui.regrid(); organize("Tudo em colunas."); });
   else say(made ? `Tudo organizado, com ${news(made)}.` : text || `${count(inbox.length)} no quadro.`, "Desfazer", store.undo);
 }
-const looseOf = (d: Doc) => d.items.filter((o) => o.placed && o.type !== "stroke" && !groupOf(d, o));
+const looseOf = (d: Doc) => d.items.filter((o) => o.placed && !o.own && o.type !== "stroke" && !groupOf(d, o));
 /** Ainda há o que organizar? Um item solto que não combina com nada não conta. */
 function unsorted(): boolean {
   if (inboxOf(ui).length) return true;
@@ -675,6 +692,7 @@ function itemMenu(o: Item): Entry[] {
     ...(o.type === "image" && o.animated ? [{ icon: o.paused ? "play" : "pause", text: o.paused ? "Tocar GIF" : "Pausar GIF", run: () => ui.toggleGif(o.id) } as const] : []),
     { icon: "copy", text: "Copiar", key: "Ctrl+C", run: () => ui.copy(o) },
     ...(onBoard() && o.placed ? [{ icon: "turn", text: "Girar", key: "R", run: () => { ui.select("item", o.id); ui.turn(15); } } as const] : []),
+    ...(o.own && o.placed && (store.doc.auto || g) ? [{ icon: "tidy", text: "Devolver à grade", run: () => ui.regrid([o.id]) } as const] : []),
     ...(ui.compact ? [{ icon: "group", text: "Mudar de grupo", run: () => ui.select("item", o.id) } as const]
       : [{ icon: "front", text: "Trazer para frente", key: "Ctrl+Shift+↑", run: () => ui.stack(o, true) } as const, { icon: "behind", text: "Enviar para trás", key: "Ctrl+Shift+↓", run: () => ui.stack(o, false) } as const]),
     null,
@@ -693,6 +711,7 @@ function boardEntries(): Entry[] {
     { icon: "play", text: "Animar GIFs", on: settings.gifs, run: () => flip("gifs") },
     { icon: "wrap", text: "Quebra automática", key: "Q", on: settings.wrap, run: () => setText({ wrap: !settings.wrap }) },
     { icon: "tidy", text: "Manter organizado", key: "O", on: !!store.doc.auto, run: ui.toggleAuto },
+    { icon: "back", text: "Devolver tudo à grade", off: ![...store.doc.groups, ...store.doc.items].some((n) => n.own), run: () => ui.regrid() },
     null,
     { icon: "panel", text: "Painel Para organizar", key: "P", on: settings.panel && !ui.trash, run: flipPanel },
     { icon: "trash", text: "Lixeira", key: "X", run: () => ui.showTrash(true) },
@@ -711,6 +730,7 @@ function showMenu(at: Point, item: Item | null) {
     if (now && ui.picked.has(now.id)) return [
       { title: `${ui.picked.size} selecionados` },
       { icon: "group", text: "Juntar num grupo", key: "Ctrl+G", run: ui.groupPicked },
+      ...(board.byHand().length ? [{ icon: "tidy", text: "Devolver à grade", run: () => ui.regrid(board.byHand()) } as const] : []),
       { icon: "trash", text: "Apagar", key: "Delete", danger: true, run: ui.removePicked },
     ];
     return now ? itemMenu(now) : boardEntries().filter((e) => !ui.compact || !e || !("text" in e) || !/Barra|Painel|Atalhos/.test(e.text));
@@ -891,9 +911,9 @@ window.addEventListener("keydown", (e) => {
   if (key === "escape") return ui.tool !== "select" ? ui.setTool("select") : ui.deselect();
   if ((key === "delete" || key === "backspace") && ui.picked.size) return ui.removePicked();
   if ((key === "delete" || key === "backspace") && ui.selected) return ui.remove(ui.selected.kind, ui.selected.id);
-  if (key.startsWith("arrow") && item?.placed && !store.doc.auto && (item.type === "stroke" || !groupOf(store.doc, item)) && onBoard()) {
+  if (key.startsWith("arrow") && item?.placed && (item.own || (!store.doc.auto && (item.type === "stroke" || !groupOf(store.doc, item)))) && onBoard()) {
     const n = e.shiftKey ? settings.gridSize : 2, d = { arrowup: [0, -n], arrowdown: [0, n], arrowleft: [-n, 0], arrowright: [n, 0] }[key];
-    if (d) return stop(() => patch(item.id, (o) => { o.x += d[0]; o.y += d[1]; }));
+    if (d) return stop(() => patch(item.id, (o) => { o.x += d[0]; o.y += d[1]; o.own = o.drop = true; }));
   }
   // Sem nada que as setas possam mover, elas movem o quadro. Num controle deslizante, continuam sendo dele.
   if (key.startsWith("arrow") && onBoard() && !(e.target as Element).closest?.("input")) return stop(() => board.arrow(key, e.shiftKey));

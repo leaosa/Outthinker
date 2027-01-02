@@ -60,9 +60,9 @@ export function turn(n: Node, deg: number, inner: Node[] = []) {
   const now = seen();
   if (was && now) for (const o of [n, ...inner]) { o.x += was.x - now.x; o.y += was.y - now.y; }
 }
-/** O grupo mudou de altura: o canto onde fica o nome não sai do lugar. Devolve quanto ele e o que tem dentro andam. */
-export function keepCorner(g: Group, before: number): Point {
+/** O grupo mudou de tamanho: o canto onde fica o nome não sai do lugar. Devolve quanto ele e o que tem dentro andam. */
+export function keepCorner(g: Group, before: number, wide = g.w): Point {
   if (!g.rot || !isGroup(g)) return { x: 0, y: 0 };
-  const a = (g.rot * Math.PI) / 180, half = (g.h - before) / 2;
-  return { x: -Math.sin(a) * half, y: (Math.cos(a) - 1) * half };
+  const a = (g.rot * Math.PI) / 180, half = (g.h - before) / 2, side = (g.w - wide) / 2;
+  return { x: -Math.sin(a) * half + (Math.cos(a) - 1) * side, y: (Math.cos(a) - 1) * half + Math.sin(a) * side };
 }

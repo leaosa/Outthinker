@@ -26,9 +26,10 @@ Roda no **Windows**, no **Linux** e no **Android**. Sem conta, sem servidor: os 
   toda feita no aparelho, em português e inglês, e funciona sem internet.
 - **Sugere o grupo.** O que chega espera em *Para organizar*, com uma sugestão feita no próprio aparelho, pelas
   palavras, pelo canal e pelo site. Nada sai do lugar sem você pedir.
-- **Mudar a ordem à mão.** Arraste um cartão dentro de um grupo: os outros abrem espaço e o tracejado mostra onde ele
-  vai cair. Só as colunas de onde ele sai e onde ele entra mudam, e a altura do grupo
-  acompanha o conteúdo.
+- **A sua posição vale mais que a grade.** Arraste e solte: o item fica onde você deixou, dentro ou fora dos grupos, com
+  o Organizar ligado ou não, e a grade desvia dele. Dá para fazer uma fileira única: o grupo alarga para ela caber. Com o
+  ímã ligado, ele se alinha com os vizinhos (Alt solta livre). Em cima de um cartão da grade, entra na fila dela, e o
+  tracejado mostra onde vai cair. *Devolver à grade*, na barra ou no menu, desfaz a escolha.
 - **Vários de uma vez.** Segure Ctrl e clique nos cartões e grupos, ou arraste pelo vazio. Depois mova, apague ou junte
   tudo num grupo novo (Ctrl+G).
 - **Lixeira.** O que você apaga vai para a lixeira do quadro (tecla X), e um grupo leva tudo que está nele. De lá dá para

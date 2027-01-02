@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { emptyDoc, contentsOf, groupOf, membersOf, newNote, newStroke, newText, newVideo, placeInGroup, renameGroup, shownW, toggleFold, type Doc, type Item } from "../src/model";
 import { heightOf, strokeHeight } from "../src/model";
 import { pose, spin, trim, turn } from "../src/pose";
-import { landing, tidy, tidyInside, type Height } from "../src/tidy";
+import { landing, spot, tidy, tidyInside, type Height } from "../src/tidy";
 
 const height: Height = (o, w) => (o.type === "video" ? (w * 9) / 16 + 70 + o.why.length : o.type === "note" ? 50 + o.text.length : 80);
 /** Quadro bagunçado, sempre o mesmo para a mesma semente. */
@@ -379,6 +379,105 @@ describe("largura escolhida", () => {
     Object.assign(b, { w: 5000, in: g.id });
     tidyInside(d, height);
     expect(b.x + b.w).toBeLessThanOrEqual(g.x + g.w);
+  });
+});
+
+describe("posto à mão vale mais que a grade", () => {
+  const note = (id: string, x: number, y: number, extra = {}) => newNote({ id, text: "", x, y, w: 206, placed: true, ...extra });
+  const board = (w = 460) => {
+    const d = emptyDoc();
+    d.groups.push({ id: "g", name: "", color: "roxo", x: 0, y: 0, w, h: 300 });
+    d.items.push(...["a", "b", "c", "d"].map((id, i) => note(id, 17 + (i % 2) * 220, 60 + (i >> 1) * 70)));
+    tidyInside(d, height);
+    return d;
+  };
+  const at = (d: Doc, id: string) => d.items.find((o) => o.id === id)!;
+  const drop = (d: Doc, id: string, x: number, y: number, run: (d: Doc) => void = (d) => tidyInside(d, height), home = true) => {
+    const o = at(d, id), rest = structuredClone(d);
+    rest.items = rest.items.filter((i) => i.id !== id);
+    if (home) tidyInside(rest, height);
+    const s = spot(d, rest, { ...o, x, y }, home ? d.groups[0] : null, height);
+    for (const m of s.mates) Object.assign(at(d, m), { x: at(rest, m).x, y: at(rest, m).y, own: true });
+    Object.assign(o, { x: s.x, y: s.y, in: home ? "g" : "" }, s.own && { own: true, drop: true });
+    run(d);
+    return s;
+  };
+
+  it("uma fileira única: cada um encosta do lado, o grupo alarga, e nada desfaz", () => {
+    const d = board();
+    drop(d, "c", 380, 50); // em cima da metade de b: vai para o lado
+    drop(d, "d", 600, 52);
+    expect(["a", "b", "c", "d"].map((id) => at(d, id).y)).toEqual([47, 47, 47, 47]);
+    expect(["a", "b", "c", "d"].map((id) => at(d, id).x)).toEqual([17, 237, 457, 677]);
+    expect([d.groups[0].w, d.groups[0].base]).toEqual([677 + 206 + 17, 460]);
+    expect(membersOf(d, d.groups[0])).toHaveLength(4);
+    const once = JSON.stringify(d);
+    tidyInside(d, height);
+    expect(JSON.stringify(d)).toBe(once);
+    for (let i = 0; i < 2; i++) tidy(d, height);
+    expect(new Set(["a", "b", "c", "d"].map((id) => at(d, id).y)).size).toBe(1);
+    for (const o of d.items) delete o.own;
+    tidyInside(d, height);
+    expect(d.groups[0].base).toBeUndefined();
+    expect(apart(boxes(d))).toBe(true);
+  });
+
+  it("num espaço vazio fica onde caiu; na própria vaga ou em cima de um cartão, entra na grade", () => {
+    const d = board();
+    drop(d, "d", 237, 300);
+    expect(at(d, "d")).toMatchObject({ x: 237, y: 300, own: true });
+    const e = board();
+    expect(drop(e, "d", 245, 120).own).toBe(false);
+    expect(at(e, "d")).toMatchObject({ x: 237, y: 111 });
+    expect(drop(e, "d", 20, 60).own).toBe(false);
+    expect(at(e, "d").x).toBe(17);
+  });
+
+  it("a grade desvia, e um cartão que cresce empurra sem cobrir", () => {
+    const d = board();
+    d.items.push(note("m", 100, 90, { own: true }));
+    tidyInside(d, height);
+    expect(at(d, "m")).toMatchObject({ x: 100, y: 90 });
+    expect(apart(boxes(d))).toBe(true);
+    d.items.push(note("n", 100, 160, { own: true }));
+    (at(d, "m") as { text: string }).text = "x".repeat(100);
+    tidyInside(d, height);
+    expect(at(d, "m").y).toBe(90);
+    expect(at(d, "n").y).toBe(90 + 150 + 14);
+    expect(apart(boxes(d))).toBe(true);
+  });
+
+  it("solto no quadro com Organizar ligado: a fileira fica", () => {
+    const d = emptyDoc();
+    d.auto = true;
+    for (let i = 0; i < 9; i++) d.items.push(note(`v${i}`, i, i));
+    const run = (d: Doc) => tidy(d, height);
+    run(d);
+    at(d, "v0").own = true;
+    Object.assign(at(d, "v0"), { x: 1500, y: 900 });
+    run(d);
+    drop(d, "v5", 1700, 905, run, false);
+    expect(at(d, "v5")).toMatchObject({ x: 1740, y: 900 });
+    for (let i = 0; i < 3; i++) run(d);
+    expect([at(d, "v0"), at(d, "v5")].map((o) => [o.x, o.y])).toEqual([[1500, 900], [1740, 900]]);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])("bagunça %i com um terço à mão: nada se sobrepõe, ninguém troca de grupo, e repetir não muda nada", (seed) => {
+    for (const run of [(d: Doc) => tidy(d, height), (d: Doc) => tidyInside(d, height)]) {
+      const d = mess(seed);
+      run(d);
+      d.items.forEach((o, i) => { if (o.placed && i % 3 === 0) { o.own = true; const g = groupOf(d, o); if (g) { o.in = g.id; o.x += 31 * (i % 5); o.y += 57 * (i % 4); } } });
+      d.groups[1].own = true;
+      const who = () => d.groups.map((g) => membersOf(d, g).map((o) => o.id).sort()), before = who();
+      run(d);
+      expect(who()).toEqual(before);
+      for (const g of d.groups) expect(apart(membersOf(d, g).map(box))).toBe(true);
+      for (const g of d.groups) for (const b of membersOf(d, g).map(box)) expect(b.x >= g.x && b.x + b.w <= g.x + g.w && b.y + b.h <= g.y + g.h).toBe(true);
+      expect(apart(d.groups)).toBe(true);
+      const once = JSON.stringify(d);
+      run(d);
+      expect(JSON.stringify(d)).toBe(once);
+    }
   });
 });
 
