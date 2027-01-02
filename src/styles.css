@@ -21,9 +21,14 @@ body {
   display: flex; flex-direction: column; background: #f7f7f5;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-/* No PC a janela não tem moldura: o corpo faz o papel dela. */
-body.windowed { border-radius: var(--radius); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 10%); clip-path: inset(0 round var(--radius)); }
-body.windowed.maximized { border-radius: 0; box-shadow: none; clip-path: none; }
+/* No PC a janela não tem moldura: o corpo faz o papel dela, com os cantos redondos. */
+body.windowed { --window-radius: 12px; border-radius: var(--window-radius); clip-path: inset(0 round var(--window-radius)); }
+/* Sem uma imagem de fundo aqui, o navegador pinta a tela inteira com a cor do corpo e os cantos voltam a ser retos. */
+html:has(> body.windowed) { background: linear-gradient(transparent, transparent); }
+/* O contorno fica por cima de tudo; no fundo, o quadro o cobriria. */
+body.windowed::after { content: ""; position: fixed; inset: 0; z-index: 100; pointer-events: none; border-radius: var(--window-radius); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 16%); }
+body.windowed.maximized { --window-radius: 0px; clip-path: none; }
+body.windowed.maximized::after { content: none; }
 
 .no-titlebar .titlebar { display: none; }
 .titlebar {
