@@ -9,6 +9,7 @@ import { around, cover, groupUnder, isTurned, pose, turn, within, trim, type Pos
 import { hasText } from "./receive";
 import { setting, settings } from "./settings";
 import { byReading, landing, spot, tidyInside, units } from "./tidy";
+import { resharpen } from "./sharp";
 import { bindText, itemById, type Point, type Selected, type Ui } from "./ui";
 
 const MIN_SCALE = 0.1;
@@ -137,6 +138,7 @@ export class Board {
       this.bar.classList.add("away");
       setTimeout(() => { this.world.classList.remove("gliding"); this.bar.classList.remove("away"); this.placeBar(); }, 260);
     } else this.placeBar();
+    resharpen(scale);
     this.onView();
   }
 

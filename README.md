@@ -68,6 +68,16 @@ A tecla `?` mostra todos os atalhos.
 | `src/file.ts` | O arquivo `.board` e os formatos dos dois apps de origem |
 | `src-tauri/src` | Gravação atômica em disco, imagens, prévias de links e a página do player no Linux |
 
+### Imagens leves, sem perder qualidade
+
+- **Na tela** (`src/sharp.ts`, `src/shrink.ts`): cada imagem aparece por uma cópia no tamanho em que é vista, sempre com
+  pelo menos um pixel dela para cada pixel da tela. De perto entra o original. As cópias são sem perdas, ficam em
+  `mini/` no aparelho e não entram no `.board`. O que sai de vista sai também da memória.
+- **No disco** (`src/compact.ts`, `src-tauri/src/boards.rs`): os PNGs são regravados em menos bytes com exatamente os
+  mesmos pixels, um por vez, quando ninguém está mexendo. Vale para todos os quadros, também os antigos, e o nome do
+  arquivo não muda. JPEG, WebP e GIF ficam como estão: diminuí-los de verdade custaria qualidade.
+- **No desfazer** (`src/history.ts`): cada passo guarda só o que mudou.
+
 ### A leitura de prints não usa a internet
 
 O programa de leitura e os idiomas (`public/ocr`) são arquivos do próprio app, nunca baixados. A imagem é lida num

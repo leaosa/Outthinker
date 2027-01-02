@@ -1,6 +1,7 @@
 /** Guarda o quadro, avisa a tela das mudanças, desfaz e salva sozinho. */
 import { boards } from "./boards";
 import { pack, unpack } from "./file";
+import { History } from "./history";
 import { inspect, nameOf, readMedia, refsOf, type Media } from "./media";
 import { emptyDoc, newId, parseDoc, type Doc } from "./model";
 
@@ -17,8 +18,8 @@ export class Store {
   private readOnly = false;
   /** Só grava se algo mudou: esconder o app antes de o quadro abrir não pode salvar um vazio por cima. */
   private dirty = false;
-  private past: string[] = [];
-  private future: string[] = [];
+  private past = new History(UNDO_LIMIT);
+  private future = new History(UNDO_LIMIT);
   private timer = 0;
   private writing: Promise<void> = Promise.resolve();
 
@@ -86,7 +87,7 @@ export class Store {
 
   private swap(id: string, doc: Doc) {
     clearTimeout(this.timer);
-    Object.assign(this, { id, doc, past: [], future: [], dirty: false, readOnly: false, problem: "", savedAt: null });
+    Object.assign(this, { id, doc, past: new History(UNDO_LIMIT), future: new History(UNDO_LIMIT), dirty: false, readOnly: false, problem: "", savedAt: null });
   }
 
   /** Mudança que entra no desfazer e redesenha a tela. */
@@ -102,14 +103,14 @@ export class Store {
     this.schedule();
   }
 
-  mark = () => JSON.stringify(this.doc);
+  /** O quadro num texto, para o desfazer. Sem a vista: mover e dar zoom não entram nele. */
+  mark = () => JSON.stringify({ ...this.doc, view: undefined });
 
   commit(before: string) {
     if (before !== this.mark()) {
       this.tidy(this.doc);
       this.past.push(before);
-      if (this.past.length > UNDO_LIMIT) this.past.shift();
-      this.future = [];
+      this.future = new History(UNDO_LIMIT);
       this.schedule();
     }
     this.onChange();
@@ -117,15 +118,15 @@ export class Store {
 
   undo = () => this.travel(this.past, this.future);
   redo = () => this.travel(this.future, this.past);
-  canUndo = () => this.past.length > 0;
-  canRedo = () => this.future.length > 0;
+  canUndo = () => this.past.size > 0;
+  canRedo = () => this.future.size > 0;
 
-  private travel(from: string[], to: string[]) {
+  private travel(from: History, to: History) {
     const json = from.pop();
-    if (!json) return;
+    if (json === undefined) return;
     to.push(this.mark());
     const { view } = this.doc; // desfazer não mexe no zoom
-    this.doc = { ...(JSON.parse(json) as Doc), view };
+    this.doc = { ...(JSON.parse(json) as Omit<Doc, "view">), view };
     this.schedule();
     this.onChange();
   }
@@ -141,7 +142,7 @@ export class Store {
     clearTimeout(this.timer);
     if (this.readOnly || !this.dirty) return this.writing;
     this.dirty = false;
-    const { id } = this, json = this.mark();
+    const { id } = this, json = JSON.stringify(this.doc);
     this.writing = this.writing.then(async () => {
       try {
         await boards.save(id, json);

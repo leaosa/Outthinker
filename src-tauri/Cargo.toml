@@ -23,9 +23,22 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 base64 = "0.22"
 encoding_rs = "0.8"
 url = "2"
+# Compacta PNG sem perdas. Sem `parallel`: usa um núcleo só, para não pesar no computador.
+oxipng = { version = "10.2", default-features = false }
+
+[dev-dependencies]
+png = "0.18"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
+
+# O APK de teste é "debug": sem isto, compactar uma imagem nele levaria dezenas de vezes mais.
+[profile.dev.package."oxipng"]
+opt-level = 3
+[profile.dev.package."libdeflate-sys"]
+opt-level = 3
+[profile.dev.package."libdeflater"]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1
