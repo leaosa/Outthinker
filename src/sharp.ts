@@ -36,7 +36,9 @@ type Urgency = () => number;
 
 async function urlOf(id: string, src: string, width: number, urgency: Urgency): Promise<string> {
   const name = nameOf(src), key = `${name}/${width}`;
-  if (!width || whole.has(key) || /\.svg$/.test(name)) return mediaUrl(id, src);
+  // Um SVG mantém a própria proporção dentro da caixa; assim ele também estica quando a pessoa quer.
+  if (/\.svg$/.test(name)) return `${await mediaUrl(id, src)}#svgView(preserveAspectRatio(none))`;
+  if (!width || whole.has(key)) return mediaUrl(id, src);
   const list = await known(id);
   if (list.has(key)) return boards.miniUrl(id, name, width);
   const job = `${id}/${key}`;
