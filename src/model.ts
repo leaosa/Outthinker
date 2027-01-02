@@ -26,6 +26,8 @@ interface Base {
   w: number;
   /** Altura escolhida pela pessoa. Sem ela, vale a do conteúdo. Um texto maior que ela continua inteiro. */
   h?: number;
+  /** A largura foi escolhida pela pessoa: as colunas não mexem nela (ver tidy.ts). */
+  wide?: boolean;
   /** Giro em graus. */
   rot?: number;
   /** Grupo onde está, guardado só enquanto ele (ou um grupo em volta) está minimizado: aí a posição não diz nada. */

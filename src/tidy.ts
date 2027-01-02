@@ -23,8 +23,12 @@ const isPin = (o: Item): o is Pin => o.type !== "stroke";
 
 export const units = (g: { w: number }) => Math.max(1, Math.round((g.w + GAP) / UNIT));
 const columns = (g: Group, cols = units(g)) => { const w = Math.floor((g.w - PAD * 2 - INNER * (cols - 1)) / cols); return { w, step: w + INNER }; };
+/** Um item com largura escolhida ocupa quantas colunas precisar. Passar poucos pontos ainda cabe no vão. */
+const across = (n: Node, step: number, gap: number) => (!isGroup(n) && isPin(n) && n.wide ? Math.max(1, Math.ceil((n.w + gap - 8) / step)) : 1);
 /** Um grupo de dentro ocupa quantas colunas a largura dele pedir. */
-const spanOf = (n: Node, g: Group, cols = units(g)) => (isGroup(n) ? Math.max(1, Math.min(cols, Math.round((n.w + INNER) / columns(g, cols).step))) : 1);
+const spanOf = (n: Node, g: Group, cols = units(g)) => { const { step } = columns(g, cols); return Math.max(1, Math.min(cols, isGroup(n) ? Math.round((n.w + INNER) / step) : across(n, step, INNER))); };
+/** O máximo que um item pode ter de largura dentro do grupo. */
+export const innerWidth = (g: Group) => g.w - PAD * 2;
 /** A coluna em que o centro dele está. */
 function columnOf(n: Node, g: Group, cols = units(g)) {
   const { w, step } = columns(g, cols), span = spanOf(n, g, cols), mid = (!isGroup(n) && n.type === "stroke" ? w : n.w) / 2;
@@ -80,7 +84,7 @@ function plan(doc: Doc, height: Height) {
         if (units(o) !== span) for (const k of kids.get(o.id)!) k.flow = true;
         o.w = span * step - INNER;
         o.h = o.folded !== undefined ? GROUP_HEAD : tall(o, fill(o, span, tall));
-      } else if (o.type !== "stroke") o.w = w;
+      } else if (o.type !== "stroke") o.w = o.wide ? Math.min(o.w, innerWidth(g)) : w;
       else if (o.w > w) { if (o.h) o.h = Math.round((o.h * w) / o.w); o.w = w; }
       const own = o.w, h = isGroup(o) ? o.h : Math.round(height(o, own));
       if (o.rot) {
@@ -184,11 +188,11 @@ export function landing(doc: Doc, still: Doc, n: Node, g: Group, height: Height)
  * abriu ou minimizou um grupo: a quantidade de colunas fica como está, e ele não sai do lugar.
  */
 export function tidy(doc: Doc, height: Height, shape = 2.4, folding = false) {
-  const before = [...doc.groups, ...doc.items].filter((n) => !groupOf(doc, n) && (isGroup(n) || (n.placed && isPin(n)))).map((n) => { const b = footOf(n, isGroup(n) ? n.h : height(n, n.w)); return Math.round((b.x + b.w + GAP) / UNIT); });
+  const before = [...doc.groups, ...doc.items].filter((n) => !groupOf(doc, n) && (isGroup(n) || (n.placed && isPin(n)))).map((n) => { const b = footOf(n, isGroup(n) ? n.h : height(n, n.w)); return !isGroup(n) && n.wide && !n.rot ? Math.round(b.x / UNIT) + across(n, UNIT, GAP) : Math.round((b.x + b.w + GAP) / UNIT); });
   const { roots, loose: free, strokes, move, fill, finish, foot, slot, reading } = plan(doc, height);
   const groups = reading(roots), loose = reading(free.filter(isPin));
   /** Quantas colunas pede. Girado, conta a caixa em volta. */
-  const wide = (n: Node) => (n.rot ? Math.max(1, Math.ceil((slot(n, isGroup(n) ? n.folded ?? n.h : 0).w + GAP) / UNIT - (isGroup(n) ? 0.08 : 0.35))) : isGroup(n) ? units(n) : 1);
+  const wide = (n: Node) => (n.rot ? Math.max(1, Math.ceil((slot(n, isGroup(n) ? n.folded ?? n.h : 0).w + GAP) / UNIT - (isGroup(n) ? 0.08 : 0.35))) : isGroup(n) ? units(n) : across(n, UNIT, GAP));
 
   // 1. Largura em colunas inteiras e altura no tamanho do conteúdo.
   for (const g of groups) {
@@ -197,11 +201,11 @@ export function tidy(doc: Doc, height: Height, shape = 2.4, folding = false) {
   }
 
   // 2. Quantas colunas: o quadro na proporção da tela.
-  for (const o of loose) o.w = CARD_W;
+  for (const o of loose) if (!o.wide) o.w = CARD_W;
   const heights = new Map(loose.map((o) => [o, Math.round(foot(o).h)]));
   // Um grupo minimizado conta aberto, para abrir e fechar não mudar a quantidade de colunas.
   const inside = (g: Group): number => (g.folded ?? g.h) + doc.groups.reduce((s, o) => s + (o.in === g.id && o.folded !== undefined ? ((o.folded - GROUP_HEAD) * o.w) / g.w : 0), 0);
-  const area = groups.reduce((s, g) => s + (g.rot ? wide(g) * UNIT * (foot(g).h + inside(g) - g.h + BELOW) : (g.w + GAP) * (inside(g) + BELOW)), 0) + [...heights.values()].reduce((s, h) => s + UNIT * (h + GAP), 0);
+  const area = groups.reduce((s, g) => s + (g.rot ? wide(g) * UNIT * (foot(g).h + inside(g) - g.h + BELOW) : (g.w + GAP) * (inside(g) + BELOW)), 0) + [...heights].reduce((s, [o, h]) => s + wide(o) * UNIT * (h + GAP), 0);
   const widest = Math.max(1, ...groups.map(wide), ...loose.map(wide));
   const cols = Math.max(shape > 1 ? 4 : 2, widest, folding ? Math.max(0, ...before) : Math.round(Math.sqrt(area * shape) / UNIT));
   const bottoms = Array(cols).fill(0) as number[];
@@ -222,10 +226,14 @@ export function tidy(doc: Doc, height: Height, shape = 2.4, folding = false) {
   }
 
   // 4. O que está solto vai sempre para a coluna mais curta.
+  let prior = { c: -1, y: 0 };
   for (const o of loose) {
-    const u = wide(o), tops = bottoms.slice(0, cols - u + 1).map((_, c) => Math.max(...bottoms.slice(c, c + u)));
+    const u = wide(o);
+    // Nunca acima do anterior: depois de um item largo, isso mudaria a ordem de leitura e tudo trocaria de lugar na próxima vez.
+    const tops = bottoms.slice(0, cols - u + 1).map((_, c) => { const low = Math.max(prior.y, ...bottoms.slice(c, c + u)); return low === prior.y && c < prior.c ? low + 1 : low; });
     const y = Math.min(...tops), c = tops.indexOf(y);
-    Object.assign(o, { x: c * UNIT + ((u - 1) * UNIT) / 2, y: y + (o.rot ? o.y - foot(o).y : 0) });
+    prior = { c, y };
+    Object.assign(o, { x: c * UNIT + (o.rot ? (u * UNIT - GAP - o.w) / 2 : 0), y: y + (o.rot ? o.y - foot(o).y : 0) });
     bottoms.fill(y + heights.get(o)! + GAP, c, c + u);
   }
   finish();

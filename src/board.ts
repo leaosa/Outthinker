@@ -8,7 +8,7 @@ import { byGroup, CARD_W, contentsOf, count, foldedOver, footOf, freeSpot, group
 import { around, cover, groupUnder, isTurned, pose, turn, within, type Pose } from "./pose";
 import { hasText } from "./receive";
 import { setting, settings } from "./settings";
-import { byReading, landing, tidyInside, units } from "./tidy";
+import { byReading, innerWidth, landing, tidyInside, units } from "./tidy";
 import { bindText, itemById, type Point, type Selected, type Ui } from "./ui";
 
 const MIN_SCALE = 0.1;
@@ -17,6 +17,7 @@ const FAR = 0.5;
 const MAX_SCALE = 4;
 /** Painel (300) mais a margem dele; ver .panel em styles.css. */
 const PANEL_W = 312;
+const ARROWS: Record<string, [number, number]> = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] };
 const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 
 interface Gesture { move(p: Point, e: PointerEvent): void; end(moved: boolean): void }
@@ -90,8 +91,8 @@ export class Board {
       this.root.classList.add("panning");
     });
     const release = () => { this.space = false; this.root.classList.remove("panning"); };
-    window.addEventListener("keyup", (e) => e.code === "Space" && release());
-    window.addEventListener("blur", release);
+    window.addEventListener("keyup", (e) => { this.arrows.delete(e.key.toLowerCase()); if (e.code === "Space") release(); });
+    window.addEventListener("blur", () => { this.arrows.clear(); release(); });
   }
 
   private local(e: { clientX: number; clientY: number }): Point {
@@ -152,6 +153,36 @@ export class Board {
   private pan(dx: number, dy: number) {
     this.ui.store.live(({ view }) => { view.x += dx; view.y += dy; });
     this.applyView();
+  }
+  /** Setas apertadas e o que falta andar. Um toque anda um passo; segurar desliza sem parar. */
+  private arrows = new Set<string>();
+  private ahead: Point = { x: 0, y: 0 };
+  private gliding = false;
+  /** Uma seta do teclado: a vista anda para o lado dela. */
+  arrow(key: string, fast = false) {
+    const to = ARROWS[key];
+    if (!to || this.arrows.has(key)) return;
+    this.arrows.add(key);
+    this.ahead.x -= to[0] * 80;
+    this.ahead.y -= to[1] * 80;
+    if (this.gliding) return;
+    this.gliding = true;
+    const begun = performance.now();
+    let last = begun;
+    const step = (now: number) => {
+      const dt = Math.min(50, Math.max(0, now - last)) / 1000;
+      last = now;
+      if (now - begun > 180) for (const k of this.arrows) { const [x, y] = ARROWS[k], v = (fast ? 2400 : 1000) * dt; this.ahead.x -= x * v; this.ahead.y -= y * v; }
+      const part = still() ? 1 : 1 - Math.exp(-dt * 14), dx = this.ahead.x * part, dy = this.ahead.y * part;
+      this.ahead.x -= dx;
+      this.ahead.y -= dy;
+      const done = !this.arrows.size && Math.hypot(this.ahead.x, this.ahead.y) < 0.5;
+      this.pan(done ? dx + this.ahead.x : dx, done ? dy + this.ahead.y : dy);
+      if (!done) return requestAnimationFrame(step);
+      this.ahead = { x: 0, y: 0 };
+      this.gliding = false;
+    };
+    requestAnimationFrame(step);
   }
   zoomBy(factor: number, at?: Point) {
     const c = at ?? { x: this.room / 2, y: this.root.clientHeight / 2 };
@@ -357,8 +388,9 @@ export class Board {
     if (this.bar.childElementCount && (g || o)) this.bar.insertBefore(iconButton("turn", "Girar (R)", (e) => { const r = (e.currentTarget as Element).getBoundingClientRect(); ui.turnMenu({ x: r.left, y: r.bottom + 8 }); }), this.bar.lastChild);
     this.bar.hidden = !this.bar.childElementCount;
     this.frame.dataset.kind = g ? "group" : o?.type === "stroke" ? "stroke" : "item";
-    // Dentro de um grupo ou no automático, a largura é das colunas: dá para mudar só a altura.
-    this.frame.classList.toggle("fixed", g ? !!doc.auto : !!o && o.type !== "stroke" && (!!doc.auto || !!groupOf(doc, o)));
+    this.frame.classList.toggle("fixed", !!g && !!doc.auto);
+    // Nas colunas, um item começa sempre no alto e à esquerda do lugar dele: cresce para a direita e para baixo.
+    this.frame.classList.toggle("column", !!o && o.type !== "stroke" && (!!doc.auto || !!groupOf(doc, o)));
     this.frame.classList.toggle("folded", g?.folded !== undefined);
     this.placeBar();
   }
@@ -403,6 +435,7 @@ export class Board {
     const k = this.ui.store.doc.view.scale;
     this.frame.classList.toggle("slim", b.w * k < 64);
     this.frame.classList.toggle("short", b.h * k < 64);
+    this.frame.classList.toggle("mini", Math.min(b.w, b.h) * k < 44);
     if (this.bar.hidden) return;
     // Caixa na tela, já contando o giro.
     const { scale } = this.ui.store.doc.view, a = (b.rot * Math.PI) / 180;
@@ -710,7 +743,7 @@ export class Board {
     const face = node?.firstElementChild as HTMLElement | undefined, chosen = isGroup(own) ? undefined : own.h;
     /** Tem imagem ou desenho, que preenche qualquer altura. Um texto pede a altura dele. */
     const stretchy = !isGroup(own) && (own.type === "stroke" || !!face?.querySelector(":scope > :is(.play, .thumb, .picture)"));
-    const inGroup = !isGroup(own) && own.type !== "stroke" && !!groupOf(store.doc, own);
+    const home = !isGroup(own) && own.type !== "stroke" ? groupOf(store.doc, own) : null, widest = home ? innerWidth(home) : 1600;
     let pulled = false;
     return {
       move: (p, e) => {
@@ -733,15 +766,16 @@ export class Board {
           this.seat(node, pose(g, turned ? around(store.doc, g) : []));
           if (turned) for (const { n } of inner) this.seat(this.shown.get(n.id)?.node, pose(this.flat(n), [...upTo.get(n)!, ...around(store.doc, g)]));
         } else if (o && node && face) {
-          const least = o.type === "stroke" ? 16 : 110;
+          const least = o.type === "stroke" ? 16 : o.type === "image" ? 24 : 48;
           if (across) {
             if (o.type === "text" && !o.wrap) o.wrap = true; // puxar a borda volta a quebrar linhas
-            o.w = Math.round(Math.min(1600, Math.max(least, wide)));
+            o.w = Math.round(Math.min(widest, Math.max(least, wide)));
+            if (o.type !== "stroke") o.wide = true;
             node.style.width = `${o.w}px`;
             node.querySelector(".md")?.classList.remove("nowrap");
           }
           if (across && down && e.shiftKey) o.h = Math.round((o.w * box.h) / box.w);
-          else if (down) o.h = Math.round(Math.min(2400, Math.max(o.type === "stroke" ? 16 : 40, high)));
+          else if (down) o.h = Math.round(Math.min(2400, Math.max(o.type === "stroke" ? 16 : 24, high)));
           else o.h = stretchy ? Math.round(box.h) : chosen;
           sizeCard(face, o);
           if (o.type !== "stroke" && o.h && node.offsetHeight > o.h) {
@@ -752,16 +786,19 @@ export class Board {
           o.x = Math.round(fixed.x - now.x - w / 2);
           o.y = Math.round(fixed.y - now.y - h / 2);
           this.seat(node, this.poseOf(o));
-          if (inGroup) { const d = structuredClone(store.doc); tidyInside(d, ui.height, true); this.showAt(d, new Set([o])); }
+          // Nas colunas, ele já aparece onde vai ficar, e os outros abrem espaço.
+          if (home) { const d = structuredClone(store.doc); d.items.find((n) => n.id === o.id)!.in = home.id; tidyInside(d, ui.height, true); this.showAt(d, new Set()); }
         }
         this.placeBar();
       },
       end: () => {
         if (!pulled) {
-          // Duplo clique na alça: volta à altura do conteúdo.
-          if (this.twice(`knob ${s.id}`)) store.change((d) => { const n = [...d.groups, ...d.items].find((o) => o.id === s.id); if (n && isGroup(n)) delete n.tall; else if (n) delete n.h; });
+          // Duplo clique na alça: volta à altura do conteúdo e, nas colunas, à largura delas.
+          if (this.twice(`knob ${s.id}`)) store.change((d) => { const n = [...d.groups, ...d.items].find((o) => o.id === s.id); if (n && isGroup(n)) delete n.tall; else if (n) { delete n.h; if (across) delete n.wide; } });
           return;
         }
+        // Muito largo, o meio dele pode passar da borda: continua sendo do grupo.
+        if (home) own.in = home.id;
         // Encolher o grupo rearruma o que está nele, em vez de deixar cartões para fora.
         for (const [n, id] of homes) if (id) n.in = id;
         // Outro número de colunas: os cartões se espalham de novo por elas.

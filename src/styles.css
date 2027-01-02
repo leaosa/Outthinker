@@ -149,9 +149,17 @@ textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 2px
 .free > * { flex: none; }
 .free > .link-out { align-self: flex-start; }
 .free > :is(.play, .thumb, .picture) { flex: 1 0 60px; aspect-ratio: auto !important; }
+.free > .picture { flex-basis: 8px; }
 .free > .play > .thumb { position: absolute; inset: 0; aspect-ratio: auto; }
 .free > .picture { container-type: size; }
 .free > .picture > .whole { inset: 50% auto auto 50%; translate: -50% -50%; width: max(100cqw, 100cqh * var(--a)); aspect-ratio: var(--a); }
+/* Do tamanho de um ícone: quase sem margem e sem enfeites por cima. */
+.tiny:is(.card, .note, .card.text) { padding: 4px; border-radius: 8px; }
+.tiny > :is(.play, .thumb, .picture) { border-radius: 5px; }
+.tiny.free > :is(.play, .thumb) { flex-basis: 20px; }
+.tiny :is(.badge, .picture > .round-mark) { display: none; }
+.tiny .play .round-mark { right: 3px; bottom: 3px; width: 18px; height: 18px; }
+.tiny .play .round-mark svg { width: 11px; height: 11px; }
 img { transition: opacity 0.42s ease-out; }
 img.loading { opacity: 0; }
 .round-mark { position: absolute; right: 8px; bottom: 8px; width: 38px; height: 38px; min-height: 0; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgb(255 255 255 / 92%); color: #5a56cf; }
@@ -219,8 +227,11 @@ img.loading { opacity: 0; }
 .knob.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
 .knob.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .knob.turn { left: calc(50% - 7px); bottom: -7px; translate: 0 calc(24px * var(--k)); width: 14px; height: 14px; border-radius: 50%; cursor: grab; }
-.frame.fixed .knob:not(.turn, .s), .frame.folded .knob:not(.turn) { display: none; }
+.frame.column .knob:not(.turn, .e, .s, .se), .frame.fixed .knob:not(.turn, .s), .frame.folded .knob:not(.turn) { display: none; }
 @media (pointer: coarse) { .knob::after { inset: -16px; } .knob.turn { translate: 0 calc(34px * var(--k)); } }
+/* Do tamanho de um ícone na tela: uma alça só, para sobrar onde pegar e arrastar. */
+.frame.mini:not(.fixed) .knob:not(.turn, .se) { display: none; }
+.frame.mini .knob.se::after { inset: -4px -12px -12px -4px; }
 .guides { position: absolute; z-index: 8; pointer-events: none; }
 /* Arrastando num grupo: os outros deslizam para abrir espaço. */
 .sorting > .item:not(.dragging), .sorting > .group:not(.dragging) { transition: left 0.2s var(--ease), top 0.2s var(--ease), height 0.2s var(--ease), box-shadow 0.16s; }

@@ -74,7 +74,7 @@ const KEYS: [string, string][] = [
   ["N", "Nota nova"], ["Shift+N", "Nota a partir de um print"], ["Q", "Quebra automática do texto"], ["O", "Organizar"], ["G", "Ímã de alinhamento"], ["Shift+G", "Grade: nenhuma, pontos, linhas"], ["L", "Prévia de links"],
   ["P", "Painel Para organizar"], ["Ctrl+clique", "Selecionar vários (num link do texto, abre)"], ["Ctrl+arrastar no vazio", "Selecionar por área"], ["Ctrl+A", "Selecionar tudo"], ["Ctrl+G", "Juntar os selecionados num grupo"], ["Duplo clique", "Editar, recortar ou minimizar um grupo"], ["Esc", "Fechar ou soltar a seleção"],
   ["Ctrl+Z", "Desfazer"], ["Ctrl+Shift+Z", "Refazer"], ["Ctrl+C", "Copiar o item"], ["Ctrl+V", "Colar no quadro"], ["R", "Girar 15° (Shift+R volta)"], ["Delete", "Mandar para a lixeira (um grupo leva tudo que está nele)"], ["X", "Lixeira"],
-  ["Ctrl+Shift+↑ ↓", "Trazer para frente, enviar para trás"], ["Espaço + arrastar", "Mover o quadro"], ["Roda do mouse", "Zoom"], ["Ctrl+0", "Zoom em 100%"], ["Shift+1", "Ver o quadro inteiro"],
+  ["Ctrl+Shift+↑ ↓", "Trazer para frente, enviar para trás"], ["← ↑ ↓ →", "Mover o quadro (com um item solto selecionado, move o item)"], ["Espaço + arrastar", "Mover o quadro"], ["Roda do mouse", "Zoom"], ["Ctrl+0", "Zoom em 100%"], ["Shift+1", "Ver o quadro inteiro"],
   ["Ctrl+F", "Procurar no quadro"], ["Ctrl+N", "Novo quadro"], ["Ctrl+O", "Abrir arquivo"], ["Ctrl+Shift+S", "Salvar uma cópia"], ["?", "Esta lista"],
 ];
 

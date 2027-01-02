@@ -148,6 +148,9 @@ export function textBody(o: Text, toggle?: (i: number) => void): HTMLElement {
   return body;
 }
 
+/** Abaixo desta largura o cartão é do tamanho de um ícone: margens menores e sem enfeites (ver .tiny no CSS). */
+const TINY = 110;
+
 /** Aplica a altura escolhida: a imagem ou o desenho preenche o que sobra, e um texto nunca fica cortado. */
 export function sizeCard(node: HTMLElement, o: Item) {
   if (o.type === "stroke") {
@@ -157,12 +160,13 @@ export function sizeCard(node: HTMLElement, o: Item) {
     return;
   }
   node.classList.toggle("free", !!o.h);
+  node.classList.toggle("tiny", o.w < TINY);
   node.style.minHeight = o.h ? `${o.h}px` : "";
 }
 
 /** Tudo que muda o desenho do item, fora a posição e o tamanho. Igual quer dizer que não precisa redesenhar. */
 export function signature(ui: Ui, o: Item): string {
-  const { x: _x, y: _y, w: _w, h: _h, rot: _r, placed: _p, ...rest } = o;
+  const { x: _x, y: _y, w: _w, h: _h, wide: _l, rot: _r, placed: _p, ...rest } = o;
   return JSON.stringify([rest, ui.editing === o.id, o.type === "page" && settings.previews, o.type === "image" && settings.gifs]);
 }
 
@@ -183,6 +187,7 @@ export function measurer(ui: Ui): (o: Item, w: number) => number {
       const node = card(ui, o);
       node.style.width = `${w}px`;
       node.classList.toggle("free", !!o.h);
+      node.classList.toggle("tiny", w < TINY);
       bench.replaceChildren(node);
       h = node.offsetHeight;
       bench.replaceChildren();

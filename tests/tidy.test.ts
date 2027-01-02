@@ -347,3 +347,26 @@ describe("altura escolhida", () => {
     expect(heightOf(long)).toBe(heightOf({ ...long, h: undefined }));
   });
 });
+
+describe("largura escolhida", () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("quadro %i: fica como está no grupo e no automático, ocupa as colunas que precisa e não cobre ninguém", (seed) => {
+    const d = mess(seed, 120);
+    tidy(d, height);
+    const g = d.groups.find((o) => o.w > 500 && membersOf(d, o).length > 2)!, [a, b] = membersOf(d, g), loose = d.items.find((o) => o.placed && !groupOf(d, o))!;
+    Object.assign(a, { w: 40, wide: true });
+    Object.assign(b, { w: 300, wide: true });
+    Object.assign(loose, { w: 320, wide: true });
+    for (const run of [tidyInside, tidy]) {
+      run(d, height);
+      expect([a.w, b.w, loose.w]).toEqual([40, 300, 320]);
+      if (run === tidy) expect(apart(boxes(d))).toBe(true);
+      expect(apart(membersOf(d, g).map(box))).toBe(true);
+      const once = JSON.stringify(d);
+      run(d, height);
+      expect(JSON.stringify(d)).toBe(once);
+    }
+    Object.assign(b, { w: 5000, in: g.id });
+    tidyInside(d, height);
+    expect(b.x + b.w).toBeLessThanOrEqual(g.x + g.w);
+  });
+});

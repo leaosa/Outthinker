@@ -890,6 +890,8 @@ window.addEventListener("keydown", (e) => {
     const n = e.shiftKey ? settings.gridSize : 2, d = { arrowup: [0, -n], arrowdown: [0, n], arrowleft: [-n, 0], arrowright: [n, 0] }[key];
     if (d) return stop(() => patch(item.id, (o) => { o.x += d[0]; o.y += d[1]; }));
   }
+  // Sem nada que as setas possam mover, elas movem o quadro. Num controle deslizante, continuam sendo dele.
+  if (key.startsWith("arrow") && onBoard() && !(e.target as Element).closest?.("input")) return stop(() => board.arrow(key, e.shiftKey));
   if (e.code === "Digit1" && e.shiftKey) return stop(board.fit);
   if (key === "?") return stop(shortcuts);
   if (key === "p") return flipPanel();
