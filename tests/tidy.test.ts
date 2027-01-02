@@ -532,3 +532,35 @@ describe("minimizado, o grupo tem o tamanho do nome", () => {
     expect(membersOf(d, g).map((n) => n.id)).toEqual(["dentro"]);
   });
 });
+
+describe("tamanho escolhido do grupo", () => {
+  it.each([1, 2, 3, 4, 5, 6])("quadro %i: fica exato no automático e dentro de outro grupo, sem cobrir ninguém", (seed) => {
+    const d = mess(seed, 80);
+    tidy(d, height);
+    const [g, out] = [...d.groups].sort((a, b) => membersOf(d, a).length - membersOf(d, b).length || b.w - a.w);
+    Object.assign(g, { w: 333, tall: 900, wide: true });
+    placeInGroup(d, g, out);
+    const lone = d.groups.find((o) => o !== g && o !== out)!;
+    Object.assign(lone, { w: 517, wide: true });
+    for (const run of [tidy, tidyInside]) {
+      run(d, height);
+      expect([g.w, g.h >= 900, lone.w, groupOf(d, g)?.id]).toEqual([333, true, 517, out.id]);
+      expect(apart(d.groups.filter((o) => o !== g))).toBe(true);
+      expect(apart([g, ...membersOf(d, out).map(box)])).toBe(true);
+      const once = JSON.stringify(d);
+      run(d, height);
+      expect(JSON.stringify(d)).toBe(once);
+    }
+  });
+
+  it("um item mais largo que o grupo faz o grupo acompanhar, e ele volta ao normal depois", () => {
+    const d = emptyDoc(), g = { id: "g", name: "", color: "roxo", x: 0, y: 0, w: 460, h: 300 }, n = newNote({ text: "a", w: 800, wide: true });
+    d.groups.push(g); d.items.push(n);
+    placeInGroup(d, n, g);
+    tidyInside(d, height);
+    expect([n.w, g.w]).toEqual([800, 834]);
+    n.w = 100;
+    tidyInside(d, height);
+    expect([n.w, g.w]).toEqual([100, 460]);
+  });
+});

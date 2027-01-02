@@ -31,12 +31,10 @@ const isPin = (o: Item): o is Pin => o.type !== "stroke";
 const baseW = (g: { w: number; base?: number }) => g.base ?? g.w;
 export const units = (g: { w: number; base?: number }) => Math.max(1, Math.round((baseW(g) + GAP) / UNIT));
 const columns = (g: Group, cols = units(g)) => { const w = Math.floor((baseW(g) - PAD * 2 - INNER * (cols - 1)) / cols); return { w, step: w + INNER }; };
-/** Um item com largura escolhida ocupa quantas colunas precisar. Passar poucos pontos ainda cabe no vão. */
-const across = (n: Node, step: number, gap: number) => (!isGroup(n) && isPin(n) && n.wide ? Math.max(1, Math.ceil((n.w + gap - 8) / step)) : 1);
+/** Algo com largura escolhida ocupa quantas colunas precisar. Passar poucos pontos ainda cabe no vão. */
+const across = (n: Node, step: number, gap: number, w = n.w) => ((isGroup(n) || isPin(n)) && n.wide ? Math.max(1, Math.ceil((w + gap - 8) / step)) : 1);
 /** Um grupo de dentro ocupa quantas colunas a largura dele pedir. */
-const spanOf = (n: Node, g: Group, cols = units(g)) => { const { step } = columns(g, cols); return Math.max(1, Math.min(cols, isGroup(n) ? Math.round((baseW(n) + INNER) / step) : across(n, step, INNER))); };
-/** O máximo que um item pode ter de largura dentro do grupo. */
-export const innerWidth = (g: Group) => baseW(g) - PAD * 2;
+const spanOf = (n: Node, g: Group, cols = units(g)) => { const { step } = columns(g, cols); return Math.max(1, Math.min(cols, isGroup(n) && !n.wide ? Math.round((baseW(n) + INNER) / step) : across(n, step, INNER, isGroup(n) ? baseW(n) : n.w))); };
 /** A coluna em que o centro dele está. */
 function columnOf(n: Node, g: Group, cols = units(g)) {
   const { w, step } = columns(g, cols), span = spanOf(n, g, cols), mid = (isGroup(n) ? baseW(n) : n.type === "stroke" ? w : n.w) / 2;
@@ -136,17 +134,17 @@ function plan(doc: Doc, height: Height) {
       wrapped(o);
       const top = (c: number) => Math.max(...bottoms.slice(c, c + span));
       if (isGroup(o)) {
-        if (units(o) !== span) for (const k of kids.get(o.id)!) k.flow = !k.own;
-        if (o.folded === undefined || !o.base) { o.w = span * step - INNER; delete o.base; }
+        if (!o.wide && units(o) !== span) for (const k of kids.get(o.id)!) k.flow = !k.own;
+        if (o.folded === undefined || !o.base) { o.w = o.wide ? baseW(o) : span * step - INNER; delete o.base; }
         if (o.folded !== undefined) o.h = GROUP_HEAD;
         else {
-          const need = fill(o, span, tall);
+          const need = fill(o, o.wide ? units(o) : span, tall);
           setW(o, need.w);
           o.h = tall(o, need.h);
         }
         // Algo posto à mão o deixou mais largo: ele ocupa as colunas que precisar.
         if (o.base) { span = Math.min(cols, Math.ceil((o.w + INNER) / step)); c = Math.min(c, cols - span); }
-      } else if (o.type !== "stroke") o.w = o.wide ? Math.min(o.w, innerWidth(g)) : w;
+      } else if (o.type !== "stroke") { if (!o.wide) o.w = w; }
       else if (o.w > w) { if (o.h) o.h = Math.round((o.h * w) / o.w); o.w = w; }
       const h = isGroup(o) ? o.h : Math.round(height(o, o.w));
       if (o.rot) {
@@ -170,7 +168,7 @@ function plan(doc: Doc, height: Height) {
       if (isGroup(o)) move(o, x, y);
       else Object.assign(o, { x, y });
       bottoms.fill((o.rot ? foot(o).y + foot(o).h : low + h) + INNER, c, c + span);
-      if (isGroup(o)) wider.push(left + o.w);
+      if (isGroup(o) || (isPin(o) && o.wide)) wider.push(left + o.w); // mais largo que o grupo: o grupo acompanha
     }
     // Um desenho feito no fundo do grupo também conta.
     const drawn = strokes.filter((s) => s.on === g).map((s) => s.dy + height(s.stroke, s.stroke.w) + PAD);
@@ -211,7 +209,7 @@ export function tidyInside(doc: Doc, height: Height, grow = false) {
       push(o, was);
     }
   };
-  const tall = (g: Group, need: number) => (grow || empty(g) ? Math.max(g.h, back.get(g)!, need) : Math.max(110, need, g.tall ?? 0));
+  const tall = (g: Group, need: number) => (grow || empty(g) ? Math.max(g.h, back.get(g)!, need) : Math.max(g.tall ?? 110, need));
   for (const g of reading(roots)) {
     if (g.folded !== undefined) continue;
     // Acabou de abrir: antes só o nome ocupava espaço, e o que estava ao lado dele precisa descer.
@@ -329,19 +327,19 @@ export function spot(doc: Doc, still: Doc, n: Node, g: Group | null, height: Hei
  * abriu ou minimizou um grupo: a quantidade de colunas fica como está, e ele não sai do lugar.
  */
 export function tidy(doc: Doc, height: Height, shape = 2.4, folding = false) {
-  const before = [...doc.groups, ...doc.items].filter((n) => !groupOf(doc, n) && !n.own && (isGroup(n) || (n.placed && isPin(n)))).map((n) => { const b = footOf(n, isGroup(n) ? n.h : height(n, n.w)); return !isGroup(n) && n.wide && !n.rot ? Math.round(b.x / UNIT) + across(n, UNIT, GAP) : Math.round((b.x + b.w + GAP) / UNIT); });
+  const before = [...doc.groups, ...doc.items].filter((n) => !groupOf(doc, n) && !n.own && (isGroup(n) || (n.placed && isPin(n)))).map((n) => { const b = footOf(n, isGroup(n) ? n.h : height(n, n.w)); return n.wide && !n.rot ? Math.round(b.x / UNIT) + across(n, UNIT, GAP) : Math.round((b.x + b.w + GAP) / UNIT); });
   const { roots, loose: free, strokes, move, settle, fill, finish, foot, slot, reading } = plan(doc, height);
   const groups = reading(roots), loose = reading(free.filter(isPin));
   /** Quantas colunas pede. Girado, conta a caixa em volta. */
-  const wide = (n: Node) => (n.rot ? Math.max(1, Math.ceil((slot(n, isGroup(n) ? n.folded ?? n.h : 0).w + GAP) / UNIT - (isGroup(n) ? 0.08 : 0.35))) : isGroup(n) ? Math.max(1, Math.round((n.w + GAP) / UNIT)) : across(n, UNIT, GAP));
+  const wide = (n: Node) => (n.rot ? Math.max(1, Math.ceil((slot(n, isGroup(n) ? n.folded ?? n.h : 0).w + GAP) / UNIT - (isGroup(n) ? 0.08 : 0.35))) : isGroup(n) && !n.wide ? Math.max(1, Math.round((n.w + GAP) / UNIT)) : across(n, UNIT, GAP));
 
   // 1. Largura em colunas inteiras e altura no tamanho do conteúdo.
   for (const g of groups) {
-    if (!g.own && (g.folded === undefined || !g.base)) { g.w = units(g) * UNIT - GAP; delete g.base; }
+    if (!g.own && (g.folded === undefined || !g.base)) { g.w = g.wide ? baseW(g) : units(g) * UNIT - GAP; delete g.base; }
     if (g.folded !== undefined) continue;
-    const was = { w: g.w, h: g.h }, need = fill(g, units(g), (inner, need) => Math.max(100, need, inner.tall ?? 0));
-    setW(g, g.own || need.w <= g.w ? need.w : Math.ceil((need.w + GAP) / UNIT) * UNIT - GAP);
-    g.h = Math.max(140, g.tall ?? 0, need.h);
+    const was = { w: g.w, h: g.h }, need = fill(g, units(g), (inner, need) => Math.max(inner.tall ?? 100, need));
+    setW(g, g.own || g.wide || need.w <= g.w ? need.w : Math.ceil((need.w + GAP) / UNIT) * UNIT - GAP);
+    g.h = Math.max(g.tall ?? 140, need.h);
     if (g.own) { const by = keepCorner(g, was.h, was.w); move(g, g.x + by.x, g.y + by.y); }
   }
 

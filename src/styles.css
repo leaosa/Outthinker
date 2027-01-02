@@ -231,16 +231,16 @@ img.loading { opacity: 0; }
 .knob.e, .knob.w { top: calc(50% - 11px); width: 8px; height: 22px; cursor: ew-resize; }
 .knob.n { top: -4px; } .knob.s { bottom: -4px; } .knob.e { right: -4px; } .knob.w { left: -4px; }
 /* Pequeno na tela: só os cantos, para as alças não se cobrirem. */
-.frame.slim .knob.n, .frame.slim:not(.fixed) .knob.s, .frame.short .knob:is(.e, .w) { display: none; }
+.frame.slim .knob.n, .frame.slim .knob.s, .frame.short .knob:is(.e, .w) { display: none; }
 .knob.nw { left: -6px; top: -6px; cursor: nwse-resize; }
 .knob.ne { right: -6px; top: -6px; cursor: nesw-resize; }
 .knob.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
 .knob.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .knob.turn { left: calc(50% - 7px); bottom: -7px; translate: 0 calc(24px * var(--k)); width: 14px; height: 14px; border-radius: 50%; cursor: grab; }
-.frame.column .knob:not(.turn, .e, .s, .se), .frame.fixed .knob:not(.turn, .s), .frame.folded .knob:not(.turn) { display: none; }
+.frame.column .knob:not(.turn, .e, .s, .se), .frame.folded .knob:not(.turn) { display: none; }
 @media (pointer: coarse) { .knob::after { inset: -16px; } .knob.turn { translate: 0 calc(34px * var(--k)); } }
 /* Do tamanho de um ícone na tela: uma alça só, para sobrar onde pegar e arrastar. */
-.frame.mini:not(.fixed) .knob:not(.turn, .se) { display: none; }
+.frame.mini .knob:not(.turn, .se) { display: none; }
 .frame.mini .knob.se::after { inset: -4px -12px -12px -4px; }
 .guides { position: absolute; z-index: 8; pointer-events: none; }
 /* Arrastando num grupo: os outros deslizam para abrir espaço. */

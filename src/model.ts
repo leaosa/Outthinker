@@ -78,6 +78,8 @@ export interface Group { id: string; name: string; color: string; x: number; y: 
   back?: number;
   /** Largura escolhida, com que as colunas são contadas. Só existe enquanto algo posto à mão deixa o grupo mais largo que ela. */
   base?: number;
+  /** A largura foi escolhida pela pessoa: as colunas não a arredondam. */
+  wide?: boolean;
   in?: string;
   flow?: boolean;
   own?: boolean;

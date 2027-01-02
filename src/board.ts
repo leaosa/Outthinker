@@ -8,7 +8,7 @@ import { byGroup, CARD_W, contentsOf, count, foldedOver, footOf, freeSpot, group
 import { around, cover, groupUnder, isTurned, pose, turn, within, trim, type Pose } from "./pose";
 import { hasText } from "./receive";
 import { setting, settings } from "./settings";
-import { byReading, innerWidth, landing, spot, tidyInside, units } from "./tidy";
+import { byReading, landing, spot, tidyInside, units } from "./tidy";
 import { bindText, itemById, type Point, type Selected, type Ui } from "./ui";
 
 const MIN_SCALE = 0.1;
@@ -18,6 +18,8 @@ const MAX_SCALE = 4;
 /** Painel (300) mais a margem dele; ver .panel em styles.css. */
 const PANEL_W = 312;
 const ARROWS: Record<string, [number, number]> = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] };
+/** O menor tamanho de um grupo: o nome e um pouco de fundo. */
+const SMALL = { w: 120, h: 64 };
 const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 
 interface Gesture { move(p: Point, e: PointerEvent): void; end(moved: boolean): void }
@@ -398,9 +400,9 @@ export class Board {
     if (this.bar.childElementCount && (g || o)) this.bar.insertBefore(iconButton("turn", "Girar (R)", (e) => { const r = (e.currentTarget as Element).getBoundingClientRect(); ui.turnMenu({ x: r.left, y: r.bottom + 8 }); }), this.bar.lastChild);
     this.bar.hidden = !this.bar.childElementCount;
     this.frame.dataset.kind = g ? "group" : o?.type === "stroke" ? "stroke" : "item";
-    this.frame.classList.toggle("fixed", !!g && !!doc.auto && !g.own);
     // Nas colunas, um item começa sempre no alto e à esquerda do lugar dele: cresce para a direita e para baixo.
-    this.frame.classList.toggle("column", !!o && o.type !== "stroke" && !o.own && (!!doc.auto || !!groupOf(doc, o)));
+    const n = g ?? (o?.type === "stroke" ? undefined : o);
+    this.frame.classList.toggle("column", !!n && !n.own && (!!doc.auto || !!groupOf(doc, n)));
     this.frame.classList.toggle("folded", g?.folded !== undefined);
     this.placeBar();
   }
@@ -772,12 +774,12 @@ export class Board {
     const turned = isTurned(store.doc), upTo = new Map(inner.map(({ n }) => { const up = around(store.doc, n); return [n, up.slice(0, up.indexOf(own as Group) + 1)] as const; }));
     const across = /[ew]/.test(knob), down = /[ns]/.test(knob);
     // Um grupo não fica menor que o que está nele.
-    const low = sized ? Math.max(110, ...inner.filter(({ n }) => n.in === undefined).map(({ n }) => { const b = footOf(n, this.flat(n).h); return b.y + b.h + 17 - own.y; })) : 0;
-    const slim = Math.max(200, ...(left ? [] : inner.filter(({ n }) => n.own && n.in === undefined && groupOf(store.doc, n) === own).map(({ n }) => { const b = footOf(n, this.flat(n).h); return b.x + b.w + 17 - own.x; })));
+    const low = sized ? Math.max(SMALL.h, ...inner.filter(({ n }) => n.in === undefined).map(({ n }) => { const b = footOf(n, this.flat(n).h); return b.y + b.h + 17 - own.y; })) : 0;
+    const slim = Math.max(SMALL.w, ...inner.filter(({ n }) => n.wide && !n.own && n.in === undefined && groupOf(store.doc, n) === own).map(({ n }) => n.w + 34), ...(left ? [] : inner.filter(({ n }) => n.own && n.in === undefined && groupOf(store.doc, n) === own).map(({ n }) => { const b = footOf(n, this.flat(n).h); return b.x + b.w + 17 - own.x; })));
     const face = node?.firstElementChild as HTMLElement | undefined, chosen = isGroup(own) ? undefined : own.h;
     /** Tem imagem ou desenho, que preenche qualquer altura. Um texto pede a altura dele. */
     const stretchy = !isGroup(own) && (own.type === "stroke" || !!face?.querySelector(":scope > :is(.play, .thumb, .picture)"));
-    const home = !isGroup(own) && own.type !== "stroke" ? groupOf(store.doc, own) : null, widest = home && !(own as Item).own ? innerWidth(home) : 1600;
+    const home = !isGroup(own) && own.type !== "stroke" ? groupOf(store.doc, own) : null;
     const cols = sized ? units(sized) : 0;
     let pulled = false;
     return {
@@ -790,8 +792,8 @@ export class Board {
         const g = s.kind === "group" ? store.doc.groups.find((o) => o.id === s.id) : undefined, o = itemById(ui, s.id);
         if (g) {
           const w = across ? Math.round(Math.max(slim, wide)) : box.w, h = down ? Math.round(Math.max(low, high)) : box.h;
-          if (down) g.tall = Math.round(Math.max(110, high));
-          if (across) delete g.base; // a largura agora é a que a pessoa está dando
+          if (down) g.tall = Math.round(Math.max(SMALL.h, high));
+          if (across) { delete g.base; g.wide = true; } // a largura agora é a que a pessoa está dando
           Object.assign(g, { w, h, x: Math.round(left ? box.x + box.w - w : box.x), y: Math.round(top ? box.y + box.h - h : box.y) });
           if (g.rot) {
             const c = corner(w, h, { x: 0, y: 0 }), by = { x: fixed.x - c.x - w / 2 - g.x, y: fixed.y - c.y - h / 2 - g.y };
@@ -805,7 +807,7 @@ export class Board {
           const least = o.type === "stroke" ? 16 : o.type === "image" ? 24 : 48;
           if (across) {
             if (o.type === "text" && !o.wrap) o.wrap = true; // puxar a borda volta a quebrar linhas
-            o.w = Math.round(Math.min(widest, Math.max(least, wide)));
+            o.w = Math.round(Math.min(1600, Math.max(least, wide)));
             if (o.type !== "stroke") o.wide = true;
             node.style.width = `${o.w}px`;
             node.querySelector(".md")?.classList.remove("nowrap");
@@ -830,7 +832,7 @@ export class Board {
       end: () => {
         if (!pulled) {
           // Duplo clique na alça: volta à altura do conteúdo e, nas colunas, à largura delas.
-          if (this.twice(`knob ${s.id}`)) store.change((d) => { const n = [...d.groups, ...d.items].find((o) => o.id === s.id); if (n && isGroup(n)) delete n.tall; else if (n) { delete n.h; if (across) delete n.wide; } });
+          if (this.twice(`knob ${s.id}`)) store.change((d) => { const n = [...d.groups, ...d.items].find((o) => o.id === s.id); if (!n) return; if (isGroup(n)) delete n.tall; else delete n.h; if (across) delete n.wide; });
           return;
         }
         // Muito largo, o meio dele pode passar da borda: continua sendo do grupo.
