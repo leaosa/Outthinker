@@ -4,6 +4,7 @@ import { Board } from "./board";
 import { boards, fromBase64, inApp, isLinux } from "./boards";
 import { readText, readTransfer, type Captured } from "./capture";
 import { measurer, metaOf, mini, nameMeasurer } from "./card";
+import { compactSoon } from "./compact";
 import { openCropper } from "./crop";
 import { button, el, iconButton } from "./dom";
 import { TextEditor } from "./editor";
@@ -1012,6 +1013,7 @@ window.__share = (text, failed) => {
   void add(found, undefined, true).then((ok) => { if (!ok) say("Não encontrei nada para guardar no que foi compartilhado."); });
   return true;
 };
+compactSoon(() => store.id);
 if (inApp) {
   if (isLinux) relay = await invoke<string | null>("player_origin").catch(() => null);
   const takeFile = async () => {

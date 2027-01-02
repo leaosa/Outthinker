@@ -24,6 +24,12 @@ interface Boards {
   restore(id: string): Promise<void>;
   saveMedia(id: string, name: string, bytes: Uint8Array): Promise<void>;
   mediaUrl(id: string, name: string): Promise<string>;
+  /** Cópias menores das imagens, só para a tela: `<imagem>/<largura>`. Nunca entram no arquivo do quadro. */
+  minis(id: string): Promise<string[]>;
+  saveMini(id: string, name: string, width: number, bytes: Uint8Array): Promise<void>;
+  miniUrl(id: string, name: string, width: number): Promise<string>;
+  /** Compacta uma imagem guardada, sem mudar nenhum pixel, começando pelo quadro `first`. Falso quando não falta nenhuma. */
+  compactNext(first: string): Promise<boolean>;
   /** Pergunta onde salvar uma cópia. Falso se a pessoa desistir. */
   exportFile(name: string, make: () => Promise<Uint8Array>): Promise<boolean>;
 }
@@ -51,6 +57,10 @@ const app: Boards = {
   saveMedia: (id, name, bytes) => invoke("save_media", { id, name, data: toBase64(bytes) }),
   // convertFileSrc escaparia a barra entre o quadro e o arquivo.
   mediaUrl: async (id, name) => `${convertFileSrc("", "media")}${id}/${name}`,
+  minis: (id) => invoke("list_minis", { id }),
+  saveMini: (id, name, width, bytes) => invoke("save_mini", { id, name, width, data: toBase64(bytes) }),
+  miniUrl: async (id, name, width) => `${convertFileSrc("", "media")}${id}/${name}/${width}`,
+  compactNext: (first) => invoke("compact_next", { first }),
   async exportFile(name, make) {
     const bytes = await make();
     if (!(await invoke<boolean>("export_start", { name }))) return false;
@@ -85,6 +95,10 @@ function browser(): Boards {
   const put = (key: string, value: unknown) => run("readwrite", (s) => s.put(value, key));
   const drop = (key: string) => run("readwrite", (s) => s.delete(key));
   const urls = new Map<string, Promise<string>>();
+  const blobUrl = (key: string) => {
+    if (!urls.has(key)) urls.set(key, get<Blob>(key).then((b) => (b ? URL.createObjectURL(b) : "")));
+    return urls.get(key)!;
+  };
   return {
     async list() {
       const keys = (await run("readonly", (s) => s.getAllKeys())).map(String).filter((k) => k.startsWith("quadro/"));
@@ -117,11 +131,11 @@ function browser(): Boards {
       await drop(`lixeira/${id}`);
     },
     saveMedia: async (id, name, bytes) => void (await put(`media/${id}/${name}`, new Blob([bytes as BlobPart], { type: mimeOf(name) }))),
-    mediaUrl(id, name) {
-      const key = `media/${id}/${name}`;
-      if (!urls.has(key)) urls.set(key, get<Blob>(key).then((b) => (b ? URL.createObjectURL(b) : "")));
-      return urls.get(key)!;
-    },
+    mediaUrl: (id, name) => blobUrl(`media/${id}/${name}`),
+    minis: async (id) => (await run("readonly", (s) => s.getAllKeys())).map(String).filter((k) => k.startsWith(`mini/${id}/`)).map((k) => k.slice(6 + id.length)),
+    saveMini: async (id, name, width, bytes) => void (await put(`mini/${id}/${name}/${width}`, new Blob([bytes as BlobPart]))),
+    miniUrl: (id, name, width) => blobUrl(`mini/${id}/${name}/${width}`),
+    compactNext: async () => false, // só no app, em Rust
     async exportFile(name, make) {
       const url = URL.createObjectURL(new Blob([(await make()) as BlobPart], { type: "application/octet-stream" }));
       const a = document.createElement("a");

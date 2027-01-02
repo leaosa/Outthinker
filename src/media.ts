@@ -1,5 +1,6 @@
 /** Imagens dos quadros: guardar, medir e saber se têm movimento. No documento só entra `media/<conteúdo>.<tipo>`. */
 import { boards, extOf, mimeOf } from "./boards";
+import { compactSoon } from "./compact";
 
 export interface MediaInfo { src: string; nw: number; nh: number; tint: string; animated: boolean }
 export type Media = Map<string, Uint8Array>;
@@ -73,12 +74,30 @@ export async function inspect(bytes: Uint8Array, mime: string): Promise<Omit<Med
   }
 }
 
+/** Um BMP comum (24 bits, sem transparência nem perfil de cor) vira PNG com os mesmos pixels, muitas vezes menor. */
+async function plainBmpToPng(bytes: Uint8Array): Promise<Uint8Array | null> {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 54 || v.getUint32(14, true) !== 40 || v.getUint16(28, true) !== 24) return null;
+  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: "image/bmp" })).catch(() => null);
+  if (!bitmap) return null;
+  const c = document.createElement("canvas");
+  c.width = bitmap.width;
+  c.height = bitmap.height;
+  c.getContext("2d")!.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/png"));
+  return blob && new Uint8Array(await blob.arrayBuffer());
+}
+
 export async function saveMedia(board: string, bytes: Uint8Array, mime: string): Promise<MediaInfo> {
   const ext = extOf(mime);
   if (!ext) throw new Error("Este tipo de imagem não é aceito.");
+  const png = mime === "image/bmp" && (await plainBmpToPng(bytes));
+  if (png) return saveMedia(board, png, "image/png");
   const info = await inspect(bytes, mime);
   const name = `${await hash(bytes)}.${ext}`;
   await boards.saveMedia(board, name, bytes);
+  compactSoon();
   return { src: `media/${name}`, ...info };
 }
 

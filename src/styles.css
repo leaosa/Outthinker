@@ -82,6 +82,8 @@ textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 2px
 .board[data-tool="move"]:active, .board[data-tool="move"]:active * { cursor: grabbing !important; }
 .board[data-tool="text"] { cursor: text; }
 .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; --k: 1; }
+/* --k muda a cada passo do zoom. Parar a herança nos cartões que não a usam evita refazer o estilo de tudo dentro deles. */
+.item:not(.chosen, .picked) { --k: 1; }
 .world.gliding { transition: transform 0.26s var(--ease); }
 .empty { position: absolute; left: 30px; top: 60px; width: 420px; color: #4a4a4a; pointer-events: none; }
 .empty h2 { font: 30px var(--hand); margin-bottom: 8px; }

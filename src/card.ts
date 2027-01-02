@@ -3,6 +3,7 @@ import { button, el } from "./dom";
 import { icon } from "./icons";
 import { strokeNode } from "./ink";
 import { lazyImage, whenNear } from "./lazy";
+import { sharpImage } from "./sharp";
 import { markdown, toggleTask } from "./md";
 import { isVideoFile, mediaUrl } from "./media";
 import { clock, kindOf, NOTE_COLORS, strokeHeight, titleOf, type Item, type Page, type Picture, type Text, type Video } from "./model";
@@ -45,7 +46,8 @@ export function picture(ui: Ui, o: Picture, controls = true): HTMLElement {
     });
     whole.append(v);
   } else {
-    const img = lazyImage(() => mediaUrl(board, o.src), o.why || kindOf(o));
+    // Uma imagem com movimento precisa do arquivo inteiro; as outras vêm no tamanho em que aparecem.
+    const alt = o.why || kindOf(o), img = o.animated ? lazyImage(() => mediaUrl(board, o.src), alt) : sharpImage(board, o.src, alt, o.nw / o.nh, o.nw);
     fit(img);
     if (o.animated && !playing) {
       // Parado: um quadro só, copiado para um canvas.
@@ -90,7 +92,7 @@ export function mini(ui: Ui, o: Item): HTMLElement {
   return el("div", "thumb paper", icon(o.type === "page" ? "link" : o.type === "text" ? "text" : "note"));
 }
 
-const pageImage = (ui: Ui, p: Page) => el("div", "thumb", lazyImage(() => mediaUrl(ui.store.id, p.image!)));
+const pageImage = (ui: Ui, p: Page) => el("div", "thumb", sharpImage(ui.store.id, p.image!));
 
 export function momentChips(ui: Ui, video: Video): HTMLElement | null {
   if (!video.moments.length) return null;

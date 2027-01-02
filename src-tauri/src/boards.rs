@@ -1,4 +1,5 @@
 //! Uma pasta para cada quadro: `quadros/<id>/board.json` e as imagens em `quadros/<id>/media/`.
+//! `mini/<imagem>/<largura>` são cópias menores, só para a tela, e `leves.txt` lista as imagens já compactadas.
 //! Apagar só muda a pasta para `lixeira/`, para poder voltar atrás.
 
 use serde::{Deserialize, Serialize};
@@ -6,6 +7,7 @@ use std::{
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 use tauri::{AppHandle, Manager};
 
@@ -25,6 +27,19 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
     }
     result.map_err(|e| e.to_string())
+}
+
+/// Compactar e tirar um quadro do lugar nunca acontecem ao mesmo tempo.
+static MOVING: Mutex<()> = Mutex::new(());
+
+/// Regrava um PNG em menos bytes, com exatamente os mesmos pixels, cores e perfil. Nulo se não der para diminuir.
+fn lighter(png: &[u8]) -> Option<Vec<u8>> {
+    // Um PNG animado fica como está.
+    if png[..png.len().min(4096)].windows(4).any(|w| w == b"acTL") {
+        return None;
+    }
+    let options = oxipng::Options { timeout: Some(std::time::Duration::from_secs(20)), ..oxipng::Options::from_preset(2) };
+    oxipng::optimize_from_memory(png, &options).ok().filter(|new| new.len() < png.len())
 }
 
 pub struct Boards {
@@ -145,6 +160,11 @@ impl Boards {
                     let _ = fs::remove_file(entry.path());
                 }
             }
+            for entry in fs::read_dir(self.dir("quadros", id)?.join("mini")).into_iter().flatten().flatten() {
+                if entry.file_name().to_str().is_some_and(|n| !json.contains(n)) {
+                    let _ = fs::remove_dir_all(entry.path());
+                }
+            }
         }
         Ok(json)
     }
@@ -168,7 +188,61 @@ impl Boards {
         fs::read(self.media_file(id, name)?).map_err(|e| e.to_string())
     }
 
+    fn mini_file(&self, id: &str, name: &str, width: u32) -> Result<PathBuf, String> {
+        if !valid_media(name) {
+            return Err("arquivo inválido".into());
+        }
+        Ok(self.dir("quadros", id)?.join("mini").join(name).join(width.to_string()))
+    }
+
+    /// As cópias que existem, como `<imagem>/<largura>`.
+    pub fn minis(&self, id: &str) -> Result<Vec<String>, String> {
+        let names = |dir: PathBuf| fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok());
+        let root = self.dir("quadros", id)?.join("mini");
+        Ok(names(root.clone())
+            .flat_map(|image| names(root.join(&image)).filter(|w| w.parse::<u32>().is_ok()).map(move |w| format!("{image}/{w}")).collect::<Vec<_>>())
+            .collect())
+    }
+
+    pub fn save_mini(&self, id: &str, name: &str, width: u32, bytes: &[u8]) -> Result<(), String> {
+        let path = self.mini_file(id, name, width)?;
+        let _still = MOVING.lock().map_err(|e| e.to_string())?;
+        // A imagem ou o quadro pode ter sumido enquanto a cópia era feita.
+        if self.media_file(id, name)?.exists() { write_atomic(&path, bytes) } else { Err("a imagem não existe mais".into()) }
+    }
+
+    pub fn mini(&self, id: &str, name: &str, width: u32) -> Result<Vec<u8>, String> {
+        fs::read(self.mini_file(id, name, width)?).map_err(|e| e.to_string())
+    }
+
+    /// Compacta um PNG que ainda não passou por aqui, do quadro `first` ou de qualquer outro. Falso quando não falta nenhum.
+    /// O nome do arquivo não muda: o quadro continua abrindo em todos os sistemas e versões do app.
+    pub fn compact_next(&self, first: &str) -> Result<bool, String> {
+        let mut ids: Vec<String> = fs::read_dir(self.root.join("quadros")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+        ids.sort_by_key(|id| id != first);
+        for id in ids {
+            let Ok(dir) = self.dir("quadros", &id) else { continue };
+            let list = dir.join("leves.txt");
+            let done = fs::read_to_string(&list).unwrap_or_default();
+            let next = fs::read_dir(dir.join("media")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).find(|n| n.ends_with(".png") && valid_media(n) && !done.lines().any(|l| l == n));
+            let Some(name) = next else { continue };
+            let path = self.media_file(&id, &name)?;
+            let Ok(old) = fs::read(&path) else { return Ok(true) }; // apagada agora mesmo
+            let new = lighter(&old);
+            let _still = MOVING.lock().map_err(|e| e.to_string())?;
+            if path.exists() {
+                if let Some(new) = new {
+                    write_atomic(&path, &new)?;
+                }
+                write_atomic(&list, format!("{done}{name}\n").as_bytes())?;
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub fn remove(&self, id: &str) -> Result<(), String> {
+        let _still = MOVING.lock().map_err(|e| e.to_string())?;
         let (from, to) = (self.dir("quadros", id)?, self.dir("lixeira", id)?);
         if !from.exists() {
             return Ok(()); // um quadro vazio que nunca foi gravado
@@ -237,6 +311,69 @@ mod tests {
         b.save("q", "estragado").unwrap();
         b.load("q").unwrap();
         assert!(b.media("q", "cc.gif").is_ok());
+        fs::remove_dir_all(b.root).unwrap();
+    }
+
+    #[test]
+    fn compacta_quadros_antigos_sem_mudar_um_pixel() {
+        let b = temp("leve");
+        let print = include_bytes!("../../tests/fixtures/print-notas.png");
+        let pixels = |bytes: &[u8]| {
+            let mut r = png::Decoder::new(std::io::Cursor::new(bytes.to_vec()));
+            r.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+            let mut r = r.read_info().unwrap();
+            let mut out = vec![0; r.output_buffer_size().unwrap()];
+            let info = r.next_frame(&mut out).unwrap();
+            let gray = info.color_type == png::ColorType::GrayscaleAlpha;
+            (info.width, info.height, if gray { out.chunks(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect() } else { out })
+        };
+        // Com transparência, a cor escondida também tem de continuar.
+        let mut clear = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut clear, 64, 64);
+            e.set_color(png::ColorType::Rgba);
+            e.set_compression(png::Compression::NoCompression);
+            e.write_header().unwrap().write_image_data(&(0..64 * 64u32).flat_map(|i| [i as u8, 90, 200, if i % 3 == 0 { 0 } else { 180 }]).collect::<Vec<_>>()).unwrap();
+        }
+        for id in ["q1", "q2"] {
+            b.save(id, r#"{"items":["aa.png","bb.png","cc.jpg","dd.png"]}"#).unwrap();
+            b.save_media(id, "aa.png", print).unwrap();
+            b.save_media(id, "bb.png", &clear).unwrap();
+            b.save_media(id, "cc.jpg", b"foto").unwrap();
+            b.save_media(id, "dd.png", b"estragada").unwrap();
+        }
+        assert!(b.compact_next("q2").unwrap());
+        assert!(!b.root.join("quadros/q1/leves.txt").exists());
+        let mut times = 1;
+        while b.compact_next("q2").unwrap() {
+            times += 1;
+        }
+        assert_eq!(times, 6);
+        for id in ["q1", "q2"] {
+            for (name, old) in [("aa.png", &print[..]), ("bb.png", &clear)] {
+                let new = b.media(id, name).unwrap();
+                assert!(new.len() < old.len());
+                assert!(pixels(&new) == pixels(old));
+            }
+            assert_eq!(b.media(id, "cc.jpg").unwrap(), b"foto");
+            assert_eq!(b.media(id, "dd.png").unwrap(), b"estragada");
+        }
+        fs::remove_dir_all(b.root).unwrap();
+    }
+
+    #[test]
+    fn copias_para_a_tela_somem_com_a_imagem() {
+        let b = temp("mini");
+        b.save("q", r#"{"items":[{"src":"media/aa.png"}]}"#).unwrap();
+        b.save_media("q", "aa.png", b"1").unwrap();
+        b.save_media("q", "bb.png", b"2").unwrap();
+        b.save_mini("q", "aa.png", 512, b"m").unwrap();
+        b.save_mini("q", "bb.png", 256, b"m").unwrap();
+        assert!(b.save_mini("q", "cc.png", 256, b"m").is_err() && b.save_mini("q", "../x", 256, b"m").is_err());
+        b.load("q").unwrap();
+        assert_eq!(b.minis("q").unwrap(), ["aa.png/512"]);
+        assert_eq!(b.mini("q", "aa.png", 512).unwrap(), b"m");
+        assert!(b.minis("novo").unwrap().is_empty());
         fs::remove_dir_all(b.root).unwrap();
     }
 

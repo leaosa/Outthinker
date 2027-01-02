@@ -52,6 +52,21 @@ fn save_media(app: AppHandle, id: String, name: String, data: String) -> Result<
     Boards::of(&app)?.save_media(&id, &name, &preview::from_base64(&data)?)
 }
 
+#[tauri::command(async)]
+fn list_minis(app: AppHandle, id: String) -> Result<Vec<String>, String> {
+    Boards::of(&app)?.minis(&id)
+}
+
+#[tauri::command(async)]
+fn save_mini(app: AppHandle, id: String, name: String, width: u32, data: String) -> Result<(), String> {
+    Boards::of(&app)?.save_mini(&id, &name, width, &preview::from_base64(&data)?)
+}
+
+#[tauri::command(async)]
+fn compact_next(app: AppHandle, first: String) -> Result<bool, String> {
+    Boards::of(&app)?.compact_next(&first)
+}
+
 /// Endereço do player do YouTube no Linux (ver player.rs). Nos outros sistemas ele abre direto.
 #[tauri::command]
 fn player_origin() -> Option<String> {
@@ -85,13 +100,20 @@ fn take_file(waiting: State<Waiting>) -> Result<Option<(String, String)>, String
     Ok(Some((name, preview::to_base64(&std::fs::read(path).map_err(|e| e.to_string())?))))
 }
 
-/// `media://localhost/<quadro>/<arquivo>`: a tela pede só as imagens que vão aparecer.
+/// `media://localhost/<quadro>/<arquivo>`: a tela pede só as imagens que vão aparecer. Com `/<largura>` no fim, a cópia menor.
 fn media(app: &AppHandle, path: &str) -> http::Response<Vec<u8>> {
-    let mut parts = path.trim_start_matches('/').splitn(2, '/');
+    let mut parts = path.trim_start_matches('/').splitn(3, '/');
     let (id, name) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
     let reply = http::Response::builder().header("Access-Control-Allow-Origin", "*");
-    match Boards::of(app).and_then(|b| b.media(id, name)) {
-        Ok(bytes) => reply.header("Content-Type", boards::mime_of(name)).header("Cache-Control", "max-age=31536000, immutable").body(bytes),
+    let found = Boards::of(app).and_then(|b| match parts.next() {
+        Some(width) => {
+            let bytes = b.mini(id, name, width.parse().map_err(|_| "largura inválida")?)?;
+            Ok((if bytes.starts_with(b"RIFF") { "image/webp" } else { "image/png" }, bytes))
+        }
+        None => Ok((boards::mime_of(name), b.media(id, name)?)),
+    });
+    match found {
+        Ok((mime, bytes)) => reply.header("Content-Type", mime).header("Cache-Control", "max-age=31536000, immutable").body(bytes),
         Err(_) => reply.status(404).body(Vec::new()),
     }
     .unwrap_or_default()
@@ -135,6 +157,9 @@ pub fn run() {
             remove_board,
             restore_board,
             save_media,
+            list_minis,
+            save_mini,
+            compact_next,
             player_origin,
             open_url,
             take_file,

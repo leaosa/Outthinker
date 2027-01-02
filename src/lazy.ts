@@ -29,7 +29,7 @@ function flush() {
 }
 
 /** Endereços que já carregaram: ao redesenhar um cartão, a imagem volta na hora, sem piscar. */
-const ready = new Set<string>();
+export const ready = new Set<string>();
 
 export function lazyImage(url: () => string | Promise<string>, alt = "", onFail?: () => void): HTMLImageElement {
   const img = document.createElement("img");
