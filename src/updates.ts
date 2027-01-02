@@ -5,11 +5,14 @@
  * - Não baixa nada e não abre nada sozinho: só mostra um aviso.
  * - O repositório vem do build (VITE_UPDATE_REPO, definido no GitHub Actions),
  *   então nenhum nome de usuário fica escrito no código. Sem ele, não faz nada.
+ * - A release feita do mesmo commit deste build (VITE_BUILD_SHA) é a mesma versão,
+ *   mesmo que o número dela tenha ficado diferente do número do app.
  */
 import { getVersion } from "@tauri-apps/api/app";
 import { inApp } from "./boards";
 
 const REPO = import.meta.env.VITE_UPDATE_REPO as string | undefined;
+const SHA = import.meta.env.VITE_BUILD_SHA as string | undefined;
 
 type Tell = (text: string, url?: string) => void;
 
@@ -33,10 +36,24 @@ export async function checkForUpdate(tell: Tell, manual = false): Promise<void> 
     if (!res.ok) return say(`Não foi possível verificar agora (GitHub respondeu ${res.status}).`);
     const release = (await res.json()) as { tag_name?: string; html_url?: string };
     const latest = (release.tag_name ?? "").replace(/^v/i, "");
-    if (latest && isNewer(latest, current)) tell(`Nova versão ${latest} disponível.`, release.html_url);
+    if (latest && isNewer(latest, current) && !(await sameBuild(release.tag_name!))) tell(`Nova versão ${latest} disponível.`, release.html_url);
     else say(`Você está na versão mais recente (${current}).`);
   } catch {
     say("Não foi possível verificar: sem internet ou o GitHub não respondeu.");
+  }
+}
+
+/** A release saiu do mesmo commit que este build? Na dúvida, não. */
+async function sameBuild(tag: string): Promise<boolean> {
+  if (!SHA) return false;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/commits/${encodeURIComponent(tag)}`, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    return res.ok && ((await res.json()) as { sha?: string }).sha === SHA;
+  } catch {
+    return false;
   }
 }
 

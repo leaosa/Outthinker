@@ -21,6 +21,8 @@ permissions:
 env:
   # Onde o app procura versões novas.
   VITE_UPDATE_REPO: ${{ github.repository }}
+  # De qual commit este build saiu, para reconhecer a release feita dele.
+  VITE_BUILD_SHA: ${{ github.sha }}
 
 jobs:
   windows:
