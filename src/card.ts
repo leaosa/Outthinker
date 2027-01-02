@@ -25,8 +25,7 @@ export function picture(ui: Ui, o: Picture, controls = true): HTMLElement {
   const box = el("div", "picture");
   box.style.aspectRatio = `${o.nw * c.w} / ${o.nh * c.h}`;
   box.style.background = o.tint;
-  box.style.setProperty("--a", String((o.nw * c.w) / (o.nh * c.h || 1)));
-  /** A imagem inteira. Numa caixa de outra proporção, cobre a caixa sem deformar (ver .free no CSS). */
+  /** A imagem inteira. Preenche a caixa: só estica quando a pessoa quis (Shift). */
   const whole = el("div", "whole");
   box.append(whole);
   const fit = (node: HTMLElement) => Object.assign(node.style, { left: `${(-c.x / c.w) * 100}%`, top: `${(-c.y / c.h) * 100}%`, width: `${100 / c.w}%`, height: `${100 / c.h}%` });

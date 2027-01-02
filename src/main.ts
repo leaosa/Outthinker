@@ -118,7 +118,7 @@ const ui: Ui = {
     if (o?.type !== "image") return;
     const url = await mediaUrl(store.id, o.src);
     const crop = await openCropper(url, o.crop, isVideoFile(o.src));
-    if (crop) patch(id, (p) => { if (p.type === "image") { if (crop === "reset") delete p.crop; else p.crop = crop; } });
+    if (crop) patch(id, (p) => { if (p.type === "image") { delete p.h; delete p.stretch; if (crop === "reset") delete p.crop; else p.crop = crop; } });
   },
   async readImage(id) {
     const o = itemById(ui, id);

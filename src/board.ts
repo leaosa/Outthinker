@@ -4,7 +4,7 @@ import { button, el, iconButton } from "./dom";
 import { still } from "./fly";
 import { icon } from "./icons";
 import { inkNode, inkPath, svg } from "./ink";
-import { byGroup, CARD_W, contentsOf, count, foldedOver, footOf, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, nameOf, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, renameGroup, shownW, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing } from "./model";
+import { byGroup, CARD_W, contentsOf, count, foldedOver, footOf, freeSpot, groupColor, GROUP_COLORS, GROUP_HEAD, GROUP_W, groupOf, groupTree, hold, isFree, isGroup, matches, nameOf, newId, newStroke, nextColor, NOTE_COLORS, placeInGroup, renameGroup, shownW, titleOf, wordsOf, type Box, type Doc, type Group, type Ink, type Item, type Node as Thing, type Picture } from "./model";
 import { around, cover, groupUnder, isTurned, pose, turn, within, trim, type Pose } from "./pose";
 import { hasText } from "./receive";
 import { setting, settings } from "./settings";
@@ -53,14 +53,15 @@ export class Board {
     for (const h of ["n", "s", "e", "w", "nw", "ne", "sw", "se", "turn"]) {
       const k = el("span", `knob ${h}`);
       k.dataset.knob = h;
-      k.title = h === "turn" ? "Girar" : `${h.length > 1 ? "Mudar o tamanho (Shift mantém a proporção)" : h === "n" || h === "s" ? "Mudar a altura" : "Mudar a largura"}. Duplo clique: tamanho do conteúdo`;
+      k.title = h === "turn" ? "Girar" : `${h.length > 1 ? "Mudar o tamanho (Shift mantém a proporção; numa imagem, deixa esticar)" : h === "n" || h === "s" ? "Mudar a altura" : "Mudar a largura"}. Duplo clique: tamanho do conteúdo`;
       this.frame.append(k);
     }
     this.bar.setAttribute("role", "toolbar");
     this.bar.setAttribute("aria-label", "Ações do item");
     this.root.append(this.world, this.bar);
     this.root.addEventListener("pointerdown", (e) => this.down(e));
-    this.root.addEventListener("pointermove", (e) => this.move(e));
+    this.root.addEventListener("pointermove", (e) => { this.move(e); if (!this.pointers.size) this.feel(e); });
+    this.root.addEventListener("pointerleave", () => { if (!this.pointers.size) this.feel(null); });
     for (const t of ["pointerup", "pointercancel"] as const) this.root.addEventListener(t, (e) => this.up(e));
     this.root.addEventListener("contextmenu", (e) => {
       if ((e.target as Element).closest("textarea, input")) return;
@@ -390,7 +391,7 @@ export class Board {
       if (!ui.compact && (o.type === "video" || o.type === "page" || o.type === "image")) b(iconButton("note", "Por que guardei isto?", () => { ui.detail = o.id; ui.trash = false; setting({ panel: true }); ui.refresh(); }));
       if (o.type === "image") {
         if (hasText(o.src)) b(iconButton("scan", "Ler o texto da imagem", () => void ui.readImage(o.id)));
-        b(iconButton("crop", "Recortar (duplo clique)", () => ui.cropImage(o.id)));
+        b(iconButton("crop", "Recortar", () => ui.cropImage(o.id)));
         if (o.animated) b(iconButton(o.paused || !settings.gifs ? "play" : "pause", o.paused || !settings.gifs ? "Tocar GIF" : "Pausar GIF", () => ui.toggleGif(o.id)));
       }
       b(iconButton("copy", "Copiar (Ctrl+C)", () => ui.copy(o)), iconButton("front", "Trazer para frente (Ctrl+Shift+↑)", () => ui.stack(o, true)),
@@ -403,8 +404,8 @@ export class Board {
     this.bar.hidden = !this.bar.childElementCount;
     this.frame.dataset.kind = g ? "group" : o?.type === "stroke" ? "stroke" : "item";
     // Nas colunas, um item começa sempre no alto e à esquerda do lugar dele: cresce para a direita e para baixo.
-    const n = g ?? (o?.type === "stroke" ? undefined : o);
-    this.frame.classList.toggle("column", !!n && !n.own && (!!doc.auto || !!groupOf(doc, n)));
+    const n = g ?? o;
+    this.frame.classList.toggle("column", !!n && this.inColumn(n));
     this.frame.classList.toggle("folded", g?.folded !== undefined);
     this.placeBar();
   }
@@ -505,6 +506,12 @@ export class Board {
     if (ui.tool === "group") return this.grouping(at);
     const knob = target.closest<HTMLElement>("[data-knob]")?.dataset.knob;
     if (knob) return knob === "turn" ? this.turning() : this.resizing(knob);
+    const edge = this.edgeAt(e);
+    if (edge) { // puxar a borda já muda o tamanho, sem selecionar antes
+      ui.select(edge.kind, edge.id);
+      this.renderBar();
+      return this.resizing(edge.knob);
+    }
     const node = target.closest<HTMLElement>("[data-id]"), id = node?.dataset.id ?? "";
     if (ui.tool === "text") {
       const item = itemById(ui, id);
@@ -514,6 +521,42 @@ export class Board {
     // O fundo do grupo se comporta como quadro vazio; só o cabeçalho pega o grupo.
     if (!node || (node.dataset.kind === "group" && !target.closest("header"))) return this.panning(at);
     return this.dragging(node.dataset.kind as Selected["kind"], id);
+  }
+
+  /** Nas colunas, só as bordas da direita e de baixo mudam o tamanho: o canto de cima é o do lugar na grade. */
+  private inColumn(n: Thing) { const { doc } = this.ui.store; return (isGroup(n) || n.type !== "stroke") && !n.own && (!!doc.auto || !!groupOf(doc, n)); }
+
+  /** A borda ou o canto embaixo do ponteiro. Com o dedo vale só o canto de baixo à direita, para arrastar continuar fácil. */
+  private edgeAt(e: PointerEvent): { node: HTMLElement; kind: Selected["kind"]; id: string; knob: string; rot: number } | null {
+    const { ui } = this, { doc } = ui.store, touch = e.pointerType === "touch", under = e.target as Element;
+    if (ui.tool !== "select" || this.space || e.ctrlKey || e.metaKey || under.closest(".actions-bar, .knob, textarea, .editor") || (touch && under.closest("button"))) return null;
+    const out = touch ? 0 : 5;
+    // O que está embaixo do ponteiro vale primeiro; depois, um vizinho encostado nele.
+    for (const [dx, dy] of [[0, 0], ...(out ? [[out, 0], [-out, 0], [0, out], [0, -out], [8, 8], [-8, 8], [8, -8], [-8, -8]] : [])]) {
+      const node = document.elementFromPoint(e.clientX + dx, e.clientY + dy)?.closest<HTMLElement>(".world [data-id]"), id = node?.dataset.id;
+      const n = node && [...doc.groups, ...doc.items].find((o) => o.id === id);
+      if (!node || !n || ui.editing === n.id || ui.picked.has(n.id) || (isGroup(n) ? n.folded !== undefined : n.type === "stroke")) continue;
+      const r = node.getBoundingClientRect(), k = doc.view.scale, w = node.offsetWidth * k, h = node.offsetHeight * k, { rot } = this.poseOf(n), a = (-rot * Math.PI) / 180;
+      const x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2, px = x * Math.cos(a) - y * Math.sin(a) + w / 2, py = x * Math.sin(a) + y * Math.cos(a) + h / 2;
+      if (px < -out || py < -out || px > w + out || py > h + out) continue;
+      if (touch) { if (Math.min(w, h) > 64 && px > w - 22 && py > h - 22) return { node, kind: isGroup(n) ? "group" : "item", id: n.id, knob: "se", rot }; continue; }
+      const near = (p: number, size: number, other: boolean) => { const reach = Math.min(other ? 16 : 7, size / 5); return p <= reach ? -1 : p >= size - reach ? 1 : 0; };
+      let sx = near(px, w, false), sy = near(py, h, false);
+      if (sx && !sy) sy = near(py, h, true); // perto do canto, pega o canto
+      else if (sy && !sx) sx = near(px, w, true);
+      if (this.inColumn(n)) { sx = Math.max(0, sx); sy = Math.max(0, sy); }
+      if (sx || sy) return { node, kind: isGroup(n) ? "group" : "item", id: n.id, knob: ["n", "", "s"][sy + 1] + ["w", "", "e"][sx + 1], rot };
+    }
+    return null;
+  }
+  private felt: HTMLElement | null = null;
+  /** Ao passar o mouse, a borda que dá para puxar acende e o ponteiro mostra a direção. */
+  private feel(e: PointerEvent | null) {
+    const edge = e && e.pointerType !== "touch" ? this.edgeAt(e) : null;
+    if (this.felt !== (edge?.node ?? null)) { this.felt?.classList.remove("edge"); edge?.node.classList.add("edge"); this.felt = edge?.node ?? null; }
+    if (!edge) { delete this.root.dataset.edge; return; }
+    const turn = Math.round((({ n: 90, s: 90, e: 0, w: 0, se: 45, nw: 45, ne: 135, sw: 135 } as Record<string, number>)[edge.knob] + edge.rot) / 45);
+    this.root.dataset.edge = ["ew", "nwse", "ns", "nesw"][((turn % 4) + 4) % 4];
   }
 
   private panning(clears?: Point): Gesture {
@@ -723,7 +766,6 @@ export class Board {
     const { ui } = this;
     if (o.type === "note") { ui.selected = { kind: "item", id: o.id }; ui.editing = o.id; ui.refresh(); }
     else if (o.type === "text") ui.editText(o);
-    else if (o.type === "image") ui.cropImage(o.id);
     else if (o.type === "page") ui.open(o.url);
     else if (o.type === "video") ui.watch(o);
     else ui.select("item", o.id);
@@ -783,6 +825,23 @@ export class Board {
     const stretchy = !isGroup(own) && (own.type === "stroke" || !!face?.querySelector(":scope > :is(.play, .thumb, .picture)"));
     const home = !isGroup(own) && own.type !== "stroke" ? groupOf(store.doc, own) : null;
     const cols = sized ? units(sized) : 0;
+    const shot = !isGroup(own) && own.type === "image" ? face?.querySelector<HTMLElement>(":scope > .picture") : null, was = shot && { w: shot.offsetWidth, h: shot.offsetHeight, stretch: (own as Picture).stretch };
+    /** Uma imagem muda inteira, sem corte nem sobra: a altura acompanha a largura. Com Shift, estica. */
+    const scaled = (o: Picture, wide: number, high: number, free: boolean) => {
+      const dw = across ? wide - box.w : 0, dh = down ? high - box.h : 0, { w, h } = was!;
+      const k = across && down ? 1 + (dw * w + dh * h) / (w * w + h * h) : across ? 1 + dw / w : 1 + dh / h;
+      o.w = Math.round(Math.min(1600, Math.max(24, free ? (across ? wide : box.w) : box.w + (k - 1) * w)));
+      o.wide = true;
+      node!.style.width = `${o.w}px`;
+      delete o.h;
+      delete o.stretch;
+      sizeCard(face!, o);
+      if (!free && !was!.stretch) return;
+      o.stretch = true;
+      const rest = node!.offsetHeight - shot!.offsetHeight;
+      o.h = Math.round(free ? Math.min(2400, Math.max(rest + 8, down ? high : box.h)) : rest + (shot!.offsetWidth * h) / w);
+      sizeCard(face!, o);
+    };
     let pulled = false;
     return {
       move: (p, e) => {
@@ -806,21 +865,24 @@ export class Board {
           this.seat(node, pose(g, turned ? around(store.doc, g) : []));
           if (turned) for (const { n } of inner) this.seat(this.shown.get(n.id)?.node, pose(this.flat(n), [...upTo.get(n)!, ...around(store.doc, g)]));
         } else if (o && node && face) {
-          const least = o.type === "stroke" ? 16 : o.type === "image" ? 24 : 48;
-          if (across) {
-            if (o.type === "text" && !o.wrap) o.wrap = true; // puxar a borda volta a quebrar linhas
-            o.w = Math.round(Math.min(1600, Math.max(least, wide)));
-            if (o.type !== "stroke") o.wide = true;
-            node.style.width = `${o.w}px`;
-            node.querySelector(".md")?.classList.remove("nowrap");
-          }
-          if (across && down && e.shiftKey) o.h = Math.round((o.w * box.h) / box.w);
-          else if (down) o.h = Math.round(Math.min(2400, Math.max(o.type === "stroke" ? 16 : 24, high)));
-          else o.h = stretchy ? Math.round(box.h) : chosen;
-          sizeCard(face, o);
-          if (o.type !== "stroke" && o.h && node.offsetHeight > o.h) {
-            if (stretchy) o.h = node.offsetHeight;
-            else if (down) { delete o.h; sizeCard(face, o); }
+          const least = o.type === "stroke" ? 16 : 48;
+          if (o.type === "image") scaled(o, wide, high, e.shiftKey);
+          else {
+            if (across) {
+              if (o.type === "text" && !o.wrap) o.wrap = true; // puxar a borda volta a quebrar linhas
+              o.w = Math.round(Math.min(1600, Math.max(least, wide)));
+              if (o.type !== "stroke") o.wide = true;
+              node.style.width = `${o.w}px`;
+              node.querySelector(".md")?.classList.remove("nowrap");
+            }
+            if (across && down && e.shiftKey) o.h = Math.round((o.w * box.h) / box.w);
+            else if (down) o.h = Math.round(Math.min(2400, Math.max(o.type === "stroke" ? 16 : 24, high)));
+            else o.h = stretchy ? Math.round(box.h) : chosen;
+            sizeCard(face, o);
+            if (o.type !== "stroke" && o.h && node.offsetHeight > o.h) {
+              if (stretchy) o.h = node.offsetHeight;
+              else if (down) { delete o.h; sizeCard(face, o); }
+            }
           }
           const h = node.offsetHeight, w = node.offsetWidth, now = corner(w, h, { x: 0, y: 0 });
           o.x = Math.round(fixed.x - now.x - w / 2);
@@ -834,7 +896,7 @@ export class Board {
       end: () => {
         if (!pulled) {
           // Duplo clique na alça: volta à altura do conteúdo e, nas colunas, à largura delas.
-          if (this.twice(`knob ${s.id}`)) store.change((d) => { const n = [...d.groups, ...d.items].find((o) => o.id === s.id); if (!n) return; if (isGroup(n)) delete n.tall; else delete n.h; if (across) delete n.wide; });
+          if (this.twice(`knob ${s.id}`)) store.change((d) => { const n = [...d.groups, ...d.items].find((o) => o.id === s.id); if (!n) return; if (isGroup(n)) delete n.tall; else { delete n.h; if (n.type === "image") delete n.stretch; } if (across) delete n.wide; });
           return;
         }
         // Muito largo, o meio dele pode passar da borda: continua sendo do grupo.

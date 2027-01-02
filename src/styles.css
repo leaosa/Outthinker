@@ -156,15 +156,13 @@ textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 2px
 .picture { position: relative; overflow: hidden; border-radius: 8px; }
 .whole { position: absolute; inset: 0; }
 .whole > * { position: absolute; display: block; max-width: none; }
-/* Altura escolhida pela pessoa: a imagem preenche o que sobra, sem deformar. */
+/* Altura escolhida pela pessoa: a capa ou a imagem preenche o que sobra. */
 .free { display: flex; flex-direction: column; }
 .free > * { flex: none; }
 .free > .link-out { align-self: flex-start; }
 .free > :is(.play, .thumb, .picture) { flex: 1 0 60px; aspect-ratio: auto !important; }
 .free > .picture { flex-basis: 8px; }
 .free > .play > .thumb { position: absolute; inset: 0; aspect-ratio: auto; }
-.free > .picture { container-type: size; }
-.free > .picture > .whole { inset: 50% auto auto 50%; translate: -50% -50%; width: max(100cqw, 100cqh * var(--a)); aspect-ratio: var(--a); }
 /* Do tamanho de um ícone: quase sem margem e sem enfeites por cima. */
 .tiny:is(.card, .note, .card.text) { padding: 4px; border-radius: 8px; }
 .tiny > :is(.play, .thumb, .picture) { border-radius: 5px; }
@@ -241,6 +239,12 @@ img.loading { opacity: 0; }
 .knob.turn { left: calc(50% - 7px); bottom: -7px; translate: 0 calc(24px * var(--k)); width: 14px; height: 14px; border-radius: 50%; cursor: grab; }
 .frame.column .knob:not(.turn, .e, .s, .se), .frame.folded .knob:not(.turn) { display: none; }
 @media (pointer: coarse) { .knob::after { inset: -16px; } .knob.turn { translate: 0 calc(34px * var(--k)); } }
+/* A borda que dá para puxar, sem selecionar antes. */
+.group.edge:not(.chosen, .picked), .item.edge:not(.chosen, .picked) > :first-child { outline: calc(2px * var(--k)) solid color-mix(in srgb, var(--accent) 55%, transparent); }
+.board[data-edge="ew"], .board[data-edge="ew"] * { cursor: ew-resize !important; }
+.board[data-edge="ns"], .board[data-edge="ns"] * { cursor: ns-resize !important; }
+.board[data-edge="nwse"], .board[data-edge="nwse"] * { cursor: nwse-resize !important; }
+.board[data-edge="nesw"], .board[data-edge="nesw"] * { cursor: nesw-resize !important; }
 /* Do tamanho de um ícone na tela: uma alça só, para sobrar onde pegar e arrastar. */
 .frame.mini .knob:not(.turn, .se) { display: none; }
 .frame.mini .knob.se::after { inset: -4px -12px -12px -4px; }

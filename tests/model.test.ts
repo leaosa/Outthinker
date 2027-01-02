@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkDoc, clock, CARD_W, dayLabel, emptyDoc, freeSpot, groupOf, heightOf, isFree, matches, membersOf, newNote, newPage, newStroke, newVideo, parseDoc, placeInGroup, readTakeout, removeAll, restore, titleOf, toggleFold, wordsOf } from "../src/model";
+import { checkDoc, clock, CARD_W, dayLabel, emptyDoc, FORMAT, FORMAT_VERSION, freeSpot, groupOf, heightOf, isFree, matches, membersOf, newNote, newPage, newPicture, newStroke, newVideo, parseDoc, placeInGroup, readTakeout, removeAll, restore, titleOf, toggleFold, wordsOf } from "../src/model";
 import { tidyInside } from "../src/tidy";
 
 const group = (id: string, x = 0, y = 0, w = 460, h = 300) => ({ id, name: id, color: "roxo", x, y, w, h });
@@ -114,4 +114,11 @@ describe("textos", () => {
     const csv = "Video ID,Playlist Video Creation Timestamp\ndQw4w9WgXcQ,2024-01-02T03:04:05+00:00\ndQw4w9WgXcQ,2024-01-02T03:04:05+00:00\nlixo\n";
     expect(readTakeout(csv)).toEqual([{ yt: "dQw4w9WgXcQ", addedAt: "2024-01-02T03:04:05.000Z" }]);
   });
+});
+
+it("imagem que uma versão antiga cortava volta inteira, sem passar do espaço que ocupava", () => {
+  const old = (e: object) => ({ ...newPicture("media/a.png", 400, 200), placed: true, ...e });
+  const d = checkDoc({ format: FORMAT, formatVersion: FORMAT_VERSION, groups: [], items: [old({ w: 216, h: 66 }), old({ w: 216, h: 300 }), old({ w: 216, h: 300, stretch: true })] });
+  expect(d.items.map((o) => [o.w, o.h])).toEqual([[116, undefined], [216, undefined], [216, 300]]);
+  expect(heightOf(d.items[0])).toBe(66);
 });

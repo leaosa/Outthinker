@@ -59,6 +59,8 @@ export interface Picture extends Base {
   animated?: boolean;
   paused?: boolean;
   crop?: Crop;
+  /** Esticada com Shift: `h` vale. Sem isto, a altura é sempre a da proporção da imagem, que nunca é cortada. */
+  stretch?: boolean;
   why: string;
 }
 export interface Ink { points: number[][]; color: string; size: number; brush: Brush }
@@ -145,6 +147,16 @@ export function emptyDoc(): Doc {
 }
 export const boardName = (b: { name?: string }) => b.name || "Meu quadro";
 
+/** Antes, uma altura escolhida cortava a imagem. Agora ela volta inteira, dentro do espaço que ocupava. */
+function uncut(o: Picture) {
+  if (!o.h || o.stretch) return;
+  const c = o.crop ?? { w: 1, h: 1 }, room = o.h;
+  delete o.h;
+  const full = heightOf(o);
+  if (full > room) o.w = Math.max(24, Math.round(o.w - ((full - room) * o.nw * c.w) / (o.nh * c.h || 1)));
+  o.wide = true;
+}
+
 /** Confere o arquivo salvo. Lança erro se não for um quadro deste app ou se for de versão mais nova. */
 export function checkDoc(value: unknown): Doc {
   const d = value as Partial<Doc> | null;
@@ -152,6 +164,7 @@ export function checkDoc(value: unknown): Doc {
   if (d.formatVersion > FORMAT_VERSION) throw new Error("Este quadro é de uma versão mais nova do app.");
   const doc = { ...emptyDoc(), ...d } as Doc;
   if (!Array.isArray(doc.groups) || !Array.isArray(doc.items)) throw new Error("Este arquivo está danificado.");
+  for (const o of doc.items) if (o.type === "image") uncut(o);
   if (doc.trash) doc.trash = Array.isArray(doc.trash) ? doc.trash.filter((t) => Array.isArray(t?.groups) && Array.isArray(t.items) && rootOf(t)) : [];
   return doc;
 }
